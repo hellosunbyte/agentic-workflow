@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { defaultSettings, type Agent, type ProjectDetail, type Task } from '@control-room/shared';
-import { buildGraph } from './graph';
+import { agentTasks, buildGraph } from './graph';
 
 const now = new Date().toISOString();
 
@@ -151,5 +151,89 @@ describe('buildGraph', () => {
     });
     expect(g.panels.github!.name).toBe('Local repo');
     expect(g.panels.github!.now).not.toContain('github.com');
+  });
+
+  it('expands only related developer tasks, keeping current work first', () => {
+    const d = detail();
+    d.tasks.push(
+      task('completed', 'done', { assigneeId: 'a1' }),
+      task('queued', 'ready', { assigneeId: 'a1' }),
+      task('other', 'coding', { assigneeId: 'a2' }),
+      task('cancelled', 'cancelled', { assigneeId: 'a1' }),
+    );
+    const g = buildGraph(d, '/projects/p', 'a1');
+    expect(g.nodes.filter((n) => n.shape === 'task').map((n) => n.id)).toEqual([
+      'task:t1',
+      'task:queued',
+      'task:completed',
+    ]);
+    expect(g.nodes.find((n) => n.id === 'task:t1')).toMatchObject({
+      glyph: 'code',
+      meta: '#5 · Current',
+      tone: 'working',
+    });
+    expect(g.nodes.find((n) => n.id === 'a1')).toMatchObject({ expanded: true, taskCount: 3 });
+    expect(g.edges.find((e) => e.id === 'expand:a1')).toMatchObject({
+      source: 'a1',
+      target: 'tasks:a1',
+      variant: 'task',
+    });
+    expect(g.panels['task:t1']?.action?.to).toBe('/projects/p/tasks?task=t1');
+    expect(buildGraph(d, '/projects/p').nodes.some((n) => n.shape === 'task')).toBe(false);
+  });
+
+  it('uses stage queues for QA and review, including paused work', () => {
+    const d = detail();
+    d.tasks.push(
+      task('review', 'review', { assigneeId: 'a1' }),
+      task('paused-qa', 'waiting', { resumeStatus: 'qa', assigneeId: 'a2' }),
+      task('paused-review', 'waiting', { resumeStatus: 'review', assigneeId: 'a2' }),
+    );
+    expect(agentTasks(d.agents[3]!, d.tasks).map((t) => t.id)).toEqual(['paused-qa', 't3']);
+    expect(agentTasks(d.agents[4]!, d.tasks).map((t) => t.id)).toEqual(['paused-review', 'review']);
+    expect(agentTasks(d.agents[0]!, d.tasks)).toHaveLength(d.tasks.length);
+    expect(buildGraph(d, '/projects/p', 'a3').nodes.find((n) => n.id === 'task:t3')?.glyph).toBe('flask');
+  });
+
+  it('bounds large queues with pages and a compact single column', () => {
+    const d = detail();
+    d.tasks = Array.from({ length: 20 }, (_, i) => task(`task-${String(i).padStart(2, '0')}`, 'ready'));
+    const first = buildGraph(d, '/projects/p', 'a0');
+    expect(first.expansion).toEqual({ total: 20, page: 0, pages: 4, start: 1, end: 6 });
+    const last = buildGraph(d, '/projects/p', 'a0', { page: 99 });
+    expect(last.expansion).toMatchObject({ page: 3, start: 19, end: 20 });
+    expect(last.nodes.filter((n) => n.shape === 'task').map((n) => n.title)).toEqual(['task-18', 'task-19']);
+    const compact = buildGraph(d, '/projects/p', 'a0', { compact: true });
+    expect(compact.nodes.find((n) => n.shape === 'task-group')?.width).toBe(264);
+    expect(compact.nodes.filter((n) => n.shape === 'task')).toHaveLength(2);
+    expect(new Set(compact.nodes.filter((n) => n.shape === 'task').map((n) => n.x)).size).toBe(1);
+  });
+
+  it('keeps expanded cards inside their frame and clear of the workflow', () => {
+    const d = detail();
+    for (const a of d.agents) {
+      const g = buildGraph(d, '/projects/p', a.id);
+      const group = g.nodes.find((n) => n.shape === 'task-group')!;
+      for (const node of g.nodes) {
+        if (node.shape === 'task') {
+          expect(node.x).toBeGreaterThan(group.x);
+          expect(node.x + 224).toBeLessThan(group.x + group.width!);
+          expect(node.y + 100).toBeLessThan(group.y + group.height!);
+        } else if (node !== group) {
+          expect(node.y + 160).toBeLessThan(group.y);
+        }
+      }
+      for (const edge of g.edges) {
+        expect(g.nodes.some((node) => node.id === edge.source)).toBe(true);
+        expect(g.nodes.some((node) => node.id === edge.target)).toBe(true);
+      }
+    }
+  });
+
+  it('shows an empty queue and safely ignores missing agents', () => {
+    const d = detail();
+    const empty = buildGraph(d, '/projects/p', 'a4');
+    expect(empty.nodes.find((n) => n.shape === 'task-group')).toMatchObject({ taskCount: 0, height: 208 });
+    expect(buildGraph(d, '/projects/p', 'removed').expansion).toBeUndefined();
   });
 });

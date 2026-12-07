@@ -3,6 +3,8 @@ import {
   isLocalRepo,
   repoName,
   shortAge,
+  taskTone,
+  TASK_STATUS_TEXT,
   type Agent,
   type AppEvent,
   type ProjectDetail,
@@ -11,8 +13,9 @@ import {
 } from '@control-room/shared';
 import { plural } from '../lib/format';
 
-export type Glyph = 'brief' | 'robot' | 'flask' | 'review' | 'merge' | 'flag' | 'person' | 'spark' | 'github';
-export type Shape = 'trigger' | 'agent' | 'step' | 'person' | 'sub';
+export type Glyph =
+  'brief' | 'robot' | 'code' | 'flask' | 'review' | 'merge' | 'flag' | 'person' | 'spark' | 'github';
+export type Shape = 'trigger' | 'agent' | 'step' | 'person' | 'sub' | 'task' | 'task-group';
 export type Badge =
   | { kind: 'spinner' }
   | { kind: 'check' }
@@ -34,6 +37,11 @@ export type CanvasNode = {
   caption?: string;
   tone: Tone;
   badge: Badge | null;
+  height?: number;
+  width?: number;
+  taskCount?: number;
+  expanded?: boolean;
+  meta?: string;
 };
 
 export interface CanvasEdge {
@@ -43,7 +51,7 @@ export interface CanvasEdge {
   sourceHandle?: string;
   targetHandle?: string;
   label?: string;
-  variant: 'flow' | 'attention' | 'sub';
+  variant: 'flow' | 'attention' | 'sub' | 'task';
   description: string;
 }
 
@@ -62,10 +70,28 @@ export interface Graph {
   nodes: CanvasNode[];
   edges: CanvasEdge[];
   panels: Record<string, PanelInfo>;
+  expansion?: { total: number; page: number; pages: number; start: number; end: number };
 }
 
 const CY = 260;
-const DEV_SPACING = 140;
+const DEV_SPACING = 144;
+
+/** QA/review own their stage queue, while developers retain their assigned work. */
+export function agentTasks(agent: Agent, tasks: Task[]): Task[] {
+  return tasks
+    .filter((task) => {
+      if (task.status === 'cancelled') return false;
+      if (task.id === agent.currentTaskId) return true;
+      if (agent.role === 'planner') return true;
+      if (agent.role === 'developer') return task.assigneeId === agent.id;
+      const stage = task.status === 'waiting' ? task.resumeStatus : task.status;
+      return stage === (agent.role === 'qa' ? 'qa' : 'review');
+    })
+    .sort((a, b) => {
+      const rank = (task: Task) => (task.id === agent.currentTaskId ? 0 : task.status === 'done' ? 2 : 1);
+      return rank(a) - rank(b) || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id);
+    });
+}
 
 const ref = (t: Task) => (t.prNumber ? `PR #${t.prNumber}` : t.issueNumber ? `#${t.issueNumber}` : t.title);
 
@@ -104,12 +130,18 @@ function agentStatus(a: Agent): string {
   }
 }
 
-export function buildGraph(detail: ProjectDetail, base: string): Graph {
+export function buildGraph(
+  detail: ProjectDetail,
+  base: string,
+  expandedAgentId: string | null = null,
+  options: { page?: number; compact?: boolean } = {},
+): Graph {
   const { project, agents, tasks, decisions, events, stats } = detail;
   const local = isLocalRepo(project.repo);
   const nodes: CanvasNode[] = [];
   const edges: CanvasEdge[] = [];
   const panels: Record<string, PanelInfo> = {};
+  let expansion: Graph['expansion'];
   const recent = (filter: (e: AppEvent) => boolean, n = 4) =>
     events
       .filter(filter)
@@ -171,7 +203,7 @@ export function buildGraph(detail: ProjectDetail, base: string): Graph {
       shape: 'agent',
       x: 180,
       y: CY - 40,
-      glyph: 'robot',
+      glyph: 'brief',
       title: 'Planner',
       subtitle: `${planner.name} · ${planner.status === 'working' ? 'planning' : planner.status}`,
       tone: planner.status === 'working' ? 'working' : 'idle',
@@ -204,7 +236,7 @@ export function buildGraph(detail: ProjectDetail, base: string): Graph {
     nodes.push({
       id: 'model',
       shape: 'sub',
-      x: 207,
+      x: 206,
       y: CY + 140,
       glyph: 'spark',
       title: 'Model',
@@ -218,7 +250,7 @@ export function buildGraph(detail: ProjectDetail, base: string): Graph {
     nodes.push({
       id: 'github',
       shape: 'sub',
-      x: 287,
+      x: 302,
       y: CY + 140,
       glyph: 'github',
       title: local ? 'Local repo' : 'GitHub',
@@ -285,7 +317,7 @@ export function buildGraph(detail: ProjectDetail, base: string): Graph {
       shape: 'agent',
       x: 470,
       y,
-      glyph: 'robot',
+      glyph: 'code',
       title: d.name,
       subtitle: [d.focus.split(',')[0] || 'Developer', task ? ref(task) : d.status === 'idle' ? 'free' : '']
         .filter(Boolean)
@@ -353,7 +385,7 @@ export function buildGraph(detail: ProjectDetail, base: string): Graph {
     nodes.push(
       stepNode(
         qa.id,
-        760,
+        800,
         'flask',
         `QA · ${qa.name}`,
         cur && qa.status === 'working'
@@ -393,7 +425,7 @@ export function buildGraph(detail: ProjectDetail, base: string): Graph {
     nodes.push(
       stepNode(
         reviewer.id,
-        910,
+        1080,
         'review',
         `Review · ${reviewer.name}`,
         cur && reviewer.status === 'working'
@@ -438,7 +470,7 @@ export function buildGraph(detail: ProjectDetail, base: string): Graph {
   nodes.push(
     stepNode(
       'merge',
-      1060,
+      1360,
       'merge',
       'Merge gate',
       held.length
@@ -482,7 +514,7 @@ export function buildGraph(detail: ProjectDetail, base: string): Graph {
   nodes.push(
     stepNode(
       'shipped',
-      1210,
+      1600,
       'flag',
       'Shipped',
       `${stats.shippedThisWeek} this week`,
@@ -515,7 +547,7 @@ export function buildGraph(detail: ProjectDetail, base: string): Graph {
   nodes.push({
     id: 'you',
     shape: 'person',
-    x: 1210,
+    x: 1600,
     y: CY + 140,
     glyph: 'person',
     title: 'You',
@@ -545,5 +577,107 @@ export function buildGraph(detail: ProjectDetail, base: string): Graph {
     description: 'From Merge gate to You, when your approval is needed',
   });
 
-  return { nodes, edges, panels };
+  for (const agent of agents) {
+    const node = nodes.find((node) => node.id === agent.id);
+    if (!node) continue;
+    node.shape = 'agent';
+    node.y = agent.role === 'developer' ? node.y - 8 : CY - 44;
+    node.taskCount = agentTasks(agent, tasks).length;
+    node.expanded = agent.id === expandedAgentId;
+  }
+
+  const expanded = agents.find((agent) => agent.id === expandedAgentId);
+  const owner = nodes.find((node) => node.id === expandedAgentId);
+  if (expanded && owner) {
+    const related = agentTasks(expanded, tasks);
+    const columns = options.compact ? 1 : 2;
+    const pageSize = options.compact ? 2 : 6;
+    const pages = Math.max(1, Math.ceil(related.length / pageSize));
+    const page = Math.max(0, Math.min(options.page ?? 0, pages - 1));
+    const visible = related.slice(page * pageSize, (page + 1) * pageSize);
+    expansion = {
+      total: related.length,
+      page,
+      pages,
+      start: page * pageSize + (related.length ? 1 : 0),
+      end: page * pageSize + visible.length,
+    };
+    const groupId = `tasks:${expanded.id}`;
+    const x = owner.x + 280;
+    // Keep task cards and their connecting trunk clear of every workflow node and label.
+    const y = Math.max(...nodes.map((node) => node.y + 160)) + 48;
+    nodes.push({
+      id: groupId,
+      shape: 'task-group',
+      x,
+      y,
+      glyph: owner.glyph,
+      title: `${expanded.name}’s tasks`,
+      subtitle: related.length
+        ? `${expansion.start}–${expansion.end} of ${related.length} tasks${options.compact ? '' : ' · current work first'}`
+        : 'No related tasks yet. New work will appear here.',
+      tone: owner.tone,
+      badge: null,
+      taskCount: related.length,
+      width: columns * 244 + 20,
+      height: 92 + Math.max(1, Math.ceil(visible.length / columns)) * 116,
+    });
+    edges.push({
+      id: `expand:${expanded.id}`,
+      source: owner.id,
+      target: groupId,
+      targetHandle: 'tasks',
+      variant: 'task',
+      description: `${expanded.name}’s related tasks`,
+    });
+    visible.forEach((task, index) => {
+      const id = `task:${task.id}`;
+      const status = task.status === 'waiting' ? task.resumeStatus : task.status;
+      const glyph: Glyph =
+        status === 'qa'
+          ? 'flask'
+          : status === 'review'
+            ? 'review'
+            : status === 'done'
+              ? 'flag'
+              : status === 'coding'
+                ? 'code'
+                : 'brief';
+      nodes.push({
+        id,
+        shape: 'task',
+        x: x + 20 + (index % columns) * 244,
+        y: y + 84 + Math.floor(index / columns) * 116,
+        glyph,
+        title: task.title,
+        subtitle: TASK_STATUS_TEXT[task.status],
+        meta: [
+          task.issueNumber ? `#${task.issueNumber}` : 'Task',
+          task.prNumber ? `PR #${task.prNumber}` : '',
+          task.id === expanded.currentTaskId ? 'Current' : '',
+        ]
+          .filter(Boolean)
+          .join(' · '),
+        tone: taskTone(task.status),
+        badge: null,
+      });
+      panels[id] = {
+        kind: 'Task',
+        name: task.title,
+        status: TASK_STATUS_TEXT[task.status],
+        tone: taskTone(task.status),
+        now: task.body || task.title,
+        owns: task.acceptanceCriteria.length
+          ? task.acceptanceCriteria.join(' · ')
+          : 'No acceptance criteria added yet.',
+        recent: task.timeline
+          .slice(-4)
+          .reverse()
+          .map((entry) => `${entry.stage}: ${entry.note}`),
+        action: { label: 'Open task', to: `${base}/tasks?task=${encodeURIComponent(task.id)}` },
+      };
+    });
+  }
+
+  return { nodes, edges, panels, expansion };
 }
