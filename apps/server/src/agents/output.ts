@@ -66,6 +66,16 @@ export const planSchema = z.object({
 });
 export type PlanOutput = z.infer<typeof planSchema>;
 
+/** A chat reply may explain the current plan without proposing a replacement. */
+export const plannerReplySchema = z
+  .object({
+    message: str(20000).optional(),
+    milestones: planSchema.shape.milestones.optional(),
+  })
+  .refine((reply) => Boolean(reply.message || reply.milestones), {
+    message: 'Return a message or an updated plan',
+  });
+
 const option = z.object({ label: str(200), detail: z.string().max(1000).default('') });
 
 export const developerSchema = z.discriminatedUnion('status', [

@@ -1,4 +1,4 @@
-import type { Project, Task } from '@control-room/shared';
+import type { Milestone, PlanMessage, Project, Task } from '@control-room/shared';
 
 const team = (p: Project) =>
   `a team of AI agents: ${p.settings.developerCount} developers working in parallel, a QA agent and a reviewer`;
@@ -25,6 +25,23 @@ Finish with a single fenced json block, exactly this shape:
 \`\`\`
 Keys are unique short ids you choose; dependsOn lists keys of other tasks in this plan.`;
 
+export const PLANNER_CHAT_SYSTEM = `${PLANNER_SYSTEM}
+
+You are also discussing the plan with the founder. Answer their latest message using the full
+conversation and current draft below. The current draft includes their manual edits and is the
+source of truth; preserve those edits unless the founder asks to change them.
+- For questions or discussion, answer without changing the plan: omit milestones.
+- When asked to change or generate the plan, return the complete revised milestones and tasks,
+  not just a patch. Explain what changed in message. Keep tasks unrelated to the request.
+- If you need clarification, ask in message and omit milestones.
+- Do not start implementation, create issues, or approve the plan. Approval belongs to the founder.
+
+For this conversation turn, finish with one fenced json block in this shape:
+\`\`\`json
+{"message":"Your answer or a short explanation of the changes.","milestones":[...]}
+\`\`\`
+milestones is optional. When present, use exactly the full plan shape described above.`;
+
 export function plannerPrompt(p: Project, existing: Task[]): string {
   const done = existing.filter((t) => t.status === 'done').map((t) => `- ${t.title}`);
   return [
@@ -36,7 +53,45 @@ export function plannerPrompt(p: Project, existing: Task[]): string {
     p.brief,
     '</brief>',
     done.length ? `\nAlready done (don't plan these again):\n${done.join('\n')}` : '',
-    '\nWrite the plan.',
+  ].join('\n');
+}
+
+/** Supply the actual draft (including manual edits), rather than an old model response. */
+export function plannerContext(milestones: Milestone[], tasks: Task[], messages: PlanMessage[]): string {
+  const drafts = tasks.filter((t) => t.status === 'draft');
+  const current = milestones
+    .map((m) => ({
+      title: m.title,
+      tasks: drafts
+        .filter((t) => t.milestoneId === m.id)
+        .map((t) => ({
+          key: t.id,
+          title: t.title,
+          body: t.body,
+          acceptanceCriteria: t.acceptanceCriteria,
+          dependsOn: t.dependsOn,
+        })),
+    }))
+    .filter((m) => m.tasks.length);
+  const ungrouped = drafts.filter((t) => !milestones.some((m) => m.id === t.milestoneId));
+  if (ungrouped.length) {
+    current.push({
+      title: 'Other tasks',
+      tasks: ungrouped.map((t) => ({
+        key: t.id,
+        title: t.title,
+        body: t.body,
+        acceptanceCriteria: t.acceptanceCriteria,
+        dependsOn: t.dependsOn,
+      })),
+    });
+  }
+  return [
+    'Current draft plan (empty means no plan yet):',
+    JSON.stringify({ milestones: current }),
+    '',
+    'Planner conversation, oldest first:',
+    JSON.stringify(messages.map(({ role, content }) => ({ role, content }))),
   ].join('\n');
 }
 

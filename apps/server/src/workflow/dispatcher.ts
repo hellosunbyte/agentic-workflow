@@ -52,6 +52,17 @@ export class Dispatcher {
   /** After a restart nothing is really running: reset agents and requeue interrupted work. */
   recover() {
     for (const p of this.store.listProjects()) {
+      if (p.status === 'planning') {
+        this.store.updateProject(p.id, {
+          status: this.store.listTasks(p.id).length ? 'plan_review' : 'draft',
+        });
+        this.store.addEvent({
+          projectId: p.id,
+          type: 'plan.failed',
+          message:
+            'The server restarted before the planner finished. Your saved plan and conversation are unchanged; try again.',
+        });
+      }
       for (const a of this.store.listAgents(p.id)) {
         if (a.status === 'working' || a.status === 'error') {
           this.store.updateAgent(a.id, { status: 'idle', currentTaskId: null, activity: '' });

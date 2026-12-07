@@ -12,6 +12,7 @@ import type { AppContext } from '../context';
 import { ensureTeam } from '../services/team';
 import { answerDecision, DecisionError } from '../services/decisions';
 import { checkLocalRepo, listDirs, LocalRepoError, prepareLocalRepo } from '../services/local-repo';
+import { planFilename, planMarkdown } from '../services/plan-markdown';
 
 const providerChoice = z.object({
   provider: z.enum(['claude', 'codex', 'mock']),
@@ -99,6 +100,8 @@ const answerBody = z.object({
   note: z.string().max(5000).default(''),
 });
 
+const planMessageBody = z.object({ content: z.string().trim().min(1).max(5000) });
+
 const settingsBody = z
   .object({
     telegramBotToken: z.string().max(200),
@@ -173,6 +176,14 @@ export async function apiRoutes(app: FastifyInstance, ctx: AppContext) {
     const before = store.getProject(req.params.id);
     if (!before) return notFound(reply, 'Project');
     const body = updateProjectBody.parse(req.body);
+    if (
+      before.status === 'planning' &&
+      (body.brief !== undefined || body.repo !== undefined || body.baseBranch !== undefined)
+    ) {
+      return reply
+        .code(409)
+        .send({ error: 'Wait for the planner before changing the project brief or repository' });
+    }
     const repo = body.repo ?? before.repo;
     if (isLocalInput(repo) && (body.repo !== undefined || body.baseBranch !== undefined)) {
       Object.assign(body, await prepareLocalRepo(repo, { baseBranch: body.baseBranch ?? before.baseBranch }));
@@ -201,6 +212,45 @@ export async function apiRoutes(app: FastifyInstance, ctx: AppContext) {
 
   /* ---------- plan ---------- */
 
+  app.get<{ Params: { id: string } }>('/api/projects/:id/plan/messages', async (req, reply) => {
+    if (!store.getProject(req.params.id)) return notFound(reply, 'Project');
+    return store.listPlanMessages(req.params.id);
+  });
+
+  app.post<{ Params: { id: string } }>('/api/projects/:id/plan/messages', async (req, reply) => {
+    const project = store.getProject(req.params.id);
+    if (!project) return notFound(reply, 'Project');
+    const { content } = planMessageBody.parse(req.body);
+    if (!hooks.replyToPlan) return reply.code(501).send({ error: 'Planner not available' });
+    if (project.status === 'planning') return reply.code(409).send({ error: 'The planner is still working' });
+    if (project.status === 'active' || project.status === 'done') {
+      return reply.code(409).send({ error: 'The plan is already approved' });
+    }
+    if (store.listTasks(project.id).some((t) => t.status !== 'draft')) {
+      return reply
+        .code(409)
+        .send({ error: 'The plan has already been published; retry approval before changing it' });
+    }
+    // Both writes happen before the first await, reserving a single planner turn per project.
+    store.tx(() => {
+      store.updateProject(project.id, { status: 'planning' });
+      store.addPlanMessage(project.id, 'user', content);
+    });
+    void hooks.replyToPlan(project.id);
+    return reply.code(202).send(summary(project.id));
+  });
+
+  app.get<{ Params: { id: string } }>('/api/projects/:id/plan.md', async (req, reply) => {
+    const project = store.getProject(req.params.id);
+    if (!project) return notFound(reply, 'Project');
+    const tasks = store.listTasks(project.id);
+    if (!tasks.length) return reply.code(409).send({ error: 'Generate a plan before downloading it' });
+    return reply
+      .type('text/markdown; charset=utf-8')
+      .header('Content-Disposition', `attachment; filename="${planFilename(project)}"`)
+      .send(planMarkdown(project, store.listMilestones(project.id), tasks));
+  });
+
   app.post<{ Params: { id: string } }>('/api/projects/:id/plan', async (req, reply) => {
     const project = store.getProject(req.params.id);
     if (!project) return notFound(reply, 'Project');
@@ -208,6 +258,11 @@ export async function apiRoutes(app: FastifyInstance, ctx: AppContext) {
     if (project.status === 'planning') return reply.code(409).send({ error: 'Already planning' });
     if (project.status === 'active' || project.status === 'done') {
       return reply.code(409).send({ error: 'The plan is already approved' });
+    }
+    if (store.listTasks(project.id).some((t) => t.status !== 'draft')) {
+      return reply
+        .code(409)
+        .send({ error: 'The plan has already been published; retry approval before changing it' });
     }
     store.updateProject(project.id, { status: 'planning' });
     void hooks.generatePlan(project.id);
@@ -234,6 +289,8 @@ export async function apiRoutes(app: FastifyInstance, ctx: AppContext) {
   app.post<{ Params: { id: string } }>('/api/projects/:id/tasks', async (req, reply) => {
     const project = store.getProject(req.params.id);
     if (!project) return notFound(reply, 'Project');
+    if (project.status === 'planning')
+      return reply.code(409).send({ error: 'Wait for the planner before editing tasks' });
     const body = createTaskBody.parse(req.body);
     const active = project.status === 'active' || project.status === 'done';
     const task = store.createTask({ projectId: project.id, ...body, status: active ? 'ready' : 'draft' });
@@ -261,6 +318,8 @@ export async function apiRoutes(app: FastifyInstance, ctx: AppContext) {
   app.patch<{ Params: { id: string } }>('/api/tasks/:id', async (req, reply) => {
     const task = store.getTask(req.params.id);
     if (!task) return notFound(reply, 'Task');
+    if (store.getProject(task.projectId)?.status === 'planning')
+      return reply.code(409).send({ error: 'Wait for the planner before editing tasks' });
     if (task.status !== 'draft') return reply.code(409).send({ error: 'Only planned tasks can be edited' });
     return store.updateTask(task.id, editTaskBody.parse(req.body));
   });
@@ -268,6 +327,8 @@ export async function apiRoutes(app: FastifyInstance, ctx: AppContext) {
   app.delete<{ Params: { id: string } }>('/api/tasks/:id', async (req, reply) => {
     const task = store.getTask(req.params.id);
     if (!task) return notFound(reply, 'Task');
+    if (store.getProject(task.projectId)?.status === 'planning')
+      return reply.code(409).send({ error: 'Wait for the planner before editing tasks' });
     if (task.status !== 'draft') return reply.code(409).send({ error: 'Only planned tasks can be removed' });
     store.deleteTask(task.id);
     for (const other of store.listTasks(task.projectId)) {

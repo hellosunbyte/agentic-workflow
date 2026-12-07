@@ -7,6 +7,7 @@ import {
   type AppSettings,
   type Decision,
   type Milestone,
+  type PlanMessage,
   type Project,
   type ProjectSettings,
   type ProjectSettingsPatch,
@@ -247,6 +248,34 @@ export class Store {
   deleteProject(id: string): void {
     this.db.prepare('DELETE FROM projects WHERE id = ?').run(id);
     this.db.prepare('DELETE FROM events WHERE project_id = ?').run(id);
+  }
+
+  /* ---------------- planner conversation ---------------- */
+
+  listPlanMessages(projectId: string): PlanMessage[] {
+    const rows = this.db
+      .prepare('SELECT * FROM plan_messages WHERE project_id = ? ORDER BY sequence')
+      .all(projectId) as Row[];
+    return rows.map((r) => ({
+      id: r.id as string,
+      projectId: r.project_id as string,
+      role: r.role as PlanMessage['role'],
+      content: r.content as string,
+      createdAt: r.created_at as string,
+    }));
+  }
+
+  addPlanMessage(projectId: string, role: PlanMessage['role'], content: string): PlanMessage {
+    const message: PlanMessage = { id: newId('msg'), projectId, role, content, createdAt: nowIso() };
+    this.db
+      .prepare('INSERT INTO plan_messages (id, project_id, role, content, created_at) VALUES (?, ?, ?, ?, ?)')
+      .run(message.id, projectId, role, content, message.createdAt);
+    this.addEvent({
+      projectId,
+      type: 'plan.message',
+      message: role === 'user' ? 'You sent a message to the planner' : 'The planner replied',
+    });
+    return message;
   }
 
   /* ---------------- agents ---------------- */

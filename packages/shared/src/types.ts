@@ -131,6 +131,15 @@ export interface Milestone {
   position: number;
 }
 
+/** A persisted turn in the project's conversation with its planner. */
+export interface PlanMessage {
+  id: string;
+  projectId: string;
+  role: 'user' | 'assistant';
+  content: string;
+  createdAt: string;
+}
+
 export interface DecisionOption {
   label: string;
   detail: string;

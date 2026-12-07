@@ -83,7 +83,9 @@ brief ─▶ planner ─▶ plan (you approve) ─▶ issues labelled `ready`
                     merge gate: your rules ─▶ auto-merge (`done`) or hold for you (`needs-decision`)
 ```
 
-- **Plan approval.** Nothing starts until you approve the plan. You can edit or remove tasks first.
+- **Plan approval.** Nothing starts until you approve the plan. Chat with the planner to ask
+  questions or request changes, or edit and remove tasks yourself. Download the current plan as
+  Markdown before sharing it or approving it.
 - **Dispatcher.** Every few seconds it hands unblocked tasks to free developers, gives the oldest PR
   to QA and to the reviewer, and stops starting work when the weekly budget is spent.
 - **QA and review.** Failed QA goes back to the developer with the report; after three failed attempts
@@ -93,6 +95,22 @@ brief ─▶ planner ─▶ plan (you approve) ─▶ issues labelled `ready`
 - **Decisions.** When an agent needs a call (or the gate holds a PR), the task waits and you get a
   decision with options and a recommendation, in the app and on Telegram. Your answer goes back to
   the agent as a note, and work resumes.
+
+### Review and refine a plan
+
+After generating a plan, open **Chat with planner** on the project's Canvas or Tasks page. Ask
+why a task is needed, clarify a requirement, or request a change such as "Split the authentication
+work into smaller tasks and postpone the reporting dashboard." The planner receives the brief,
+conversation, and current tasks, including your manual edits. Questions can be answered without
+changing the plan; requested revisions update the draft for you to review. The conversation is
+saved with the project, so it is still there after refreshing or restarting the server.
+
+While the planner is responding, wait for it to finish before editing or approving tasks. If an
+attempt fails, the previous draft stays available. **Approve plan** remains the step that starts
+work; chatting does not approve it.
+
+Use **Download plan .md** to save the current milestones, tasks, acceptance criteria, and task
+dependencies as a Markdown file. The download reflects the latest saved edits.
 
 ## Screens
 

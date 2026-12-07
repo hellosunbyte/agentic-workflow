@@ -16,6 +16,21 @@ The platform, not the agent, does the git and GitHub work: it creates the worktr
 opens the pull request, comments results on the PR and moves the issue's status label. Agents only
 change files.
 
+## Discussing the draft plan
+
+Before approval, the founder can chat with the planner from the Canvas or Tasks page. Each turn
+includes the project brief, saved conversation, and current draft tasks, so manual edits are part
+of the planner's context. The planner can answer a question without changing tasks, or return a
+revised plan for review. Failed turns keep the existing draft. Messages are stored in the project
+database and survive server restarts.
+
+Plan generation and chat reserve the planning state while a model is working. Draft task edits
+and approval wait until that turn finishes, preventing a revision from replacing concurrent edits.
+No issues are published and no developers start until the founder approves the plan.
+
+The Markdown download is generated from the stored milestones and tasks, including acceptance
+criteria and dependencies, so it reflects manual edits as well as planner revisions.
+
 ## Where the work lands: GitHub or a local folder
 
 A project's repository is either a GitHub `owner/name` or an absolute path to a git repository on
