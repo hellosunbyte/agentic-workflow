@@ -32,6 +32,7 @@ process.stdin.on('end', () => {
     process.exit(1);
   }
   if (process.env.GEMINI_TEST_OUTPUT !== undefined) {
+    if (process.env.GEMINI_TEST_STDERR) console.error(process.env.GEMINI_TEST_STDERR);
     console.log(process.env.GEMINI_TEST_OUTPUT);
     process.exitCode = Number(process.env.GEMINI_TEST_EXIT_CODE || 0);
     return;
@@ -113,8 +114,13 @@ describe('Gemini provider', () => {
     expect(invocation.settings).toMatchObject({
       agentMode: '',
       toolPermission: 'request-review',
-      permissions: { allow: [], deny: ['write_file(*)', 'command(*)', 'mcp(*)', 'execute_url(*)'] },
+      permissions: {
+        allow: expect.arrayContaining([`read_file(${await realpath(dir)})`]),
+        deny: ['write_file(*)', 'command(*)', 'mcp(*)', 'execute_url(*)'],
+      },
     });
+    expect(invocation.settings.permissions.allow).toContain(`read_file(${dir})`);
+    expect(invocation.settings.permissions.allow).not.toContain('read_file(*)');
     expect(result.costUsd).toBe(0);
   });
 
@@ -127,6 +133,17 @@ describe('Gemini provider', () => {
       costUsd: 0,
       costEstimated: true,
     });
+  });
+
+  it('surfaces a headless permission denial even when agy reports success with an empty response', async () => {
+    vi.stubEnv('GEMINI_TEST_OUTPUT', JSON.stringify({ status: 'SUCCESS', response: '' }));
+    vi.stubEnv(
+      'GEMINI_TEST_STDERR',
+      'no output produced: ReadFile required approval for read_file(/repo/.git/HEAD), which headless mode cannot request',
+    );
+    await expect(new GeminiProvider().run(request)).rejects.toThrow(
+      /ReadFile required approval for read_file\(\/repo\/\.git\/HEAD\)/,
+    );
   });
 
   it.each([

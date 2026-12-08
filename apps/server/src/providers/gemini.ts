@@ -1,4 +1,6 @@
 import { execFile } from 'node:child_process';
+import { realpath } from 'node:fs/promises';
+import path from 'node:path';
 import { z } from 'zod';
 import { geminiRuntimeModel } from '@control-room/shared';
 import type { AgentProvider, AgentRunRequest, AgentRunResult } from './types';
@@ -24,6 +26,8 @@ export class GeminiProvider implements AgentProvider {
 
   async run(req: AgentRunRequest): Promise<AgentRunResult> {
     req.signal?.throwIfAborted();
+    const readRoots =
+      req.access === 'read-only' ? [...new Set([path.resolve(req.cwd), await realpath(req.cwd)])] : [];
     const args = [
       '--prompt',
       `${req.systemPrompt}\n\n---\n\n${req.prompt}`,
@@ -38,7 +42,8 @@ export class GeminiProvider implements AgentProvider {
               agentMode: '',
               toolPermission: 'request-review',
               permissions: {
-                allow: [],
+                // Headless agy can ask even for .git/HEAD inside cwd; grant scoped reads explicitly.
+                allow: readRoots.map((root) => `read_file(${root})`),
                 deny: ['write_file(*)', 'command(*)', 'mcp(*)', 'execute_url(*)'],
               },
             }
@@ -94,7 +99,13 @@ export class GeminiProvider implements AgentProvider {
         `Gemini run via agy failed: ${output.error || stderr.trim() || error?.message || output.status}`,
       );
     }
-    if (!output.response?.trim()) throw new Error('Gemini run ended without a result');
+    if (!output.response?.trim()) {
+      throw new Error(
+        stderr.trim()
+          ? `Gemini run ended without a result: ${stderr.trim()}`
+          : 'Gemini run ended without a result. Antigravity returned an empty response; check agy sign-in, quota and read permissions.',
+      );
+    }
 
     const inputTokens = output.usage?.input_tokens ?? 0;
     // agy includes thinking tokens in output_tokens; do not count them twice.

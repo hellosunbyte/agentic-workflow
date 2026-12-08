@@ -81,7 +81,10 @@ see the [Antigravity authentication guide](https://antigravity.google/docs/insta
 Gemini runs through Antigravity's [headless JSON interface](https://antigravity.google/docs/cli/headless/)
 in the agent's working directory. Leave its model field empty to use the Antigravity default, or
 enter a model slug from `agy models` per role. Session settings require `agy` 1.5.7+.
-Planner and reviewer runs use request-review mode with explicit deny rules for file writes,
+Planner and reviewer runs explicitly allow file reads within their working directory, including
+its canonical path when symlinks are involved. This includes repository metadata such as `.git/HEAD`,
+which Antigravity may otherwise ask permission to read and then deny in headless mode. They use
+request-review mode with explicit deny rules for file writes,
 commands, MCP and browser execution. Developer and QA runs use automatic tool approval, with the
 same host access as the server user. Role instructions and the task are passed as a literal prompt
 argument. Antigravity handles repository rules using its own configuration.
