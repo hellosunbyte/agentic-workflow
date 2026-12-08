@@ -164,7 +164,7 @@ function PlannerChat({
     try {
       await api.post(endpoint, { content: text });
       setContent('');
-      await reload();
+      await Promise.all([reload(), onProjectChange?.()]);
     } catch (e) {
       setError((e as Error).message);
       setWaiting(false);
@@ -242,7 +242,10 @@ function PlannerChat({
             <CloseIcon size={18} />
           </button>
         </header>
-        <div className={`planner-state ${needsAnswer ? 'needs-answer' : ready ? 'ready' : ''}`} role="status">
+        <div
+          className={`planner-state ${!pending && needsAnswer ? 'needs-answer' : !pending && ready ? 'ready' : ''}`}
+          role="status"
+        >
           {pending ? (
             <>
               <Spinner size={14} /> {planner} is working on your plan
@@ -380,9 +383,11 @@ function PlannerChat({
             )}
             <div className="planner-composer-actions">
               <span className="hint">
-                {needsAnswer
-                  ? 'The planner is paused until you answer.'
-                  : 'Changes stay in draft until you approve.'}
+                {pending
+                  ? 'Planning is in progress.'
+                  : needsAnswer
+                    ? 'The planner is paused until you answer.'
+                    : 'Changes stay in draft until you approve.'}
               </span>
               <button
                 type="submit"

@@ -1,8 +1,9 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defaultSettings, type AppEvent, type PlanMessage, type ProjectDetail } from '@control-room/shared';
 import { PlannerConversation } from './PlannerConversation';
+import { LiveProvider, useResource } from '../lib/live';
 
 const now = '2026-12-07T12:00:00.000Z';
 const message = (id: string, role: PlanMessage['role'], content: string): PlanMessage => ({
@@ -133,6 +134,68 @@ async function openChat() {
 }
 
 describe('Planner conversation', () => {
+  it('replaces the waiting spinner with the saved plan when the completion event is missed', async () => {
+    let detail = projectDetail('plan_waiting');
+    history = [message('question', 'assistant', 'Should alerts use email or push notifications?')];
+    vi.stubGlobal('EventSource', undefined);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method === 'POST') {
+          const body = JSON.parse(String(init.body)) as { content: string };
+          posts.push({ url, body });
+          history = [...history, message('answer', 'user', body.content)];
+          detail = { ...detail, project: { ...detail.project, status: 'planning' } };
+          return new Response(JSON.stringify({ status: 'planning' }), { status: 202 });
+        }
+        return new Response(JSON.stringify(url.endsWith('/messages') ? history : detail));
+      }),
+    );
+    function ConnectedChat() {
+      const { data, reload } = useResource<ProjectDetail>('/api/projects/p1');
+      return data ? <PlannerConversation detail={data} showTrigger={false} onProjectChange={reload} /> : null;
+    }
+    vi.useFakeTimers();
+    try {
+      await act(async () => {
+        render(
+          <LiveProvider>
+            <MemoryRouter initialEntries={['/projects/p1/canvas?planner=1']}>
+              <ConnectedChat />
+            </MemoryRouter>
+          </LiveProvider>,
+        );
+      });
+      const dialog = screen.getByRole('dialog');
+      await act(async () => {
+        fireEvent.change(within(dialog).getByRole('textbox', { name: 'Message to planner' }), {
+          target: { value: 'Use email' },
+        });
+        fireEvent.submit(within(dialog).getByRole('form', { name: 'Message planner' }));
+      });
+      expect(within(dialog).getByText('Atlas is thinking…')).toBeInTheDocument();
+      expect(within(dialog).getByText('Planning is in progress.')).toBeInTheDocument();
+      expect(within(dialog).queryByText('The planner is paused until you answer.')).not.toBeInTheDocument();
+      // The model finishes on the server, but no stream event reaches this browser.
+      detail = {
+        ...detail,
+        project: { ...detail.project, status: 'plan_review' },
+        events: [event(4, 'plan.ready')],
+      };
+      history = [...history, message('ready', 'assistant', 'The plan is ready with email alerts.')];
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10000);
+      });
+      expect(within(dialog).getByText('The plan is ready with email alerts.')).toBeInTheDocument();
+      expect(within(dialog).queryByText('Atlas is thinking…')).not.toBeInTheDocument();
+      expect(within(dialog).getByRole('button', { name: 'Approve plan' })).toBeEnabled();
+      expect(posts).toHaveLength(1);
+    } finally {
+      cleanup();
+      vi.useRealTimers();
+    }
+  });
+
   it('opens persisted history beside plan actions and restores focus on close', async () => {
     banner();
     const dialog = await openChat();
