@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router';
 import type { AgentRole, ProjectSettings, ProviderId } from '@control-room/shared';
 import { useProject } from '../layouts/ProjectLayout';
 import { api } from '../lib/api';
+import { ModelSelect } from '../components/ModelSelect';
 
 const ROLES: { role: AgentRole; label: string }[] = [
   { role: 'planner', label: 'Planner' },
@@ -171,7 +172,7 @@ export function ProjectSettingsPage() {
                         ...s,
                         providers: {
                           ...s.providers,
-                          [role]: { ...s.providers[role], provider: e.target.value as ProviderId },
+                          [role]: { provider: e.target.value as ProviderId, model: '' },
                         },
                       })
                     }
@@ -181,17 +182,17 @@ export function ProjectSettingsPage() {
                     <option value="gemini">Gemini</option>
                     <option value="mock">Mock</option>
                   </select>
-                  <input
-                    className="input"
-                    aria-label={`${label} model`}
-                    placeholder="Default model"
+                  <ModelSelect
+                    key={s.providers[role].provider}
+                    provider={s.providers[role].provider}
+                    label={`${label} model`}
                     value={s.providers[role].model ?? ''}
-                    onChange={(e) =>
+                    onChange={(model) =>
                       setS({
                         ...s,
                         providers: {
                           ...s.providers,
-                          [role]: { ...s.providers[role], model: e.target.value },
+                          [role]: { ...s.providers[role], model },
                         },
                       })
                     }
@@ -200,6 +201,9 @@ export function ProjectSettingsPage() {
               </div>
             ))}
           </div>
+          <p className="hint faint small">
+            Model availability depends on your account. Choose Custom model for a model not listed.
+          </p>
         </section>
 
         <section className="card stack" aria-labelledby="ps-qa">

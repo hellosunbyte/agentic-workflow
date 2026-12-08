@@ -92,6 +92,19 @@ per-run USD limit; the dispatcher uses the reported
 estimate for the weekly budget. Subscription quotas and model availability still depend on the
 account signed in on the server.
 
+## Model selection
+
+In **New project**, open **Rules and budget**, pick **Agents run on**, then select a **Model**.
+The chosen provider and model apply to the planner, developers, QA and reviewer. After creating
+the project, open **Project settings → Team and budget** to choose a provider and model independently
+for each role.
+
+Claude, Codex and Gemini each have a model dropdown with provider-specific presets. **Provider
+default** leaves model selection to the provider. **Custom model…** accepts a model ID or alias,
+including an Antigravity model slug from `agy models`; existing custom IDs remain editable.
+Changing the provider resets that role's model to the provider default. Mock agents have no model.
+The preset list is maintained in the app, and availability depends on the signed-in account.
+
 ## Planned: any model, including local ones
 
 v1 supports Claude, Codex and Gemini with machine logins. The provider interface is the

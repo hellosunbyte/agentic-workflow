@@ -9,6 +9,7 @@ import {
 import { AttachIcon, CloseIcon } from '../components/icons';
 import { emptyRepoChoice, RepoPicker, repoChoiceError, type RepoChoice } from '../components/RepoPicker';
 import { TopBar } from '../components/TopBar';
+import { ModelSelect } from '../components/ModelSelect';
 import { api } from '../lib/api';
 
 const TEMPLATES: { label: string; brief: string }[] = [
@@ -44,6 +45,7 @@ export function NewProjectPage() {
   const [askEvery, setAskEvery] = useState(false);
   const [budget, setBudget] = useState('120');
   const [provider, setProvider] = useState<ProviderId>('claude');
+  const [model, setModel] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
 
@@ -80,10 +82,10 @@ export function NewProjectPage() {
         holdOnInterfaceChange: askDeps,
       },
       providers: {
-        planner: { provider },
-        developer: { provider },
-        qa: { provider },
-        reviewer: { provider },
+        planner: { provider, model },
+        developer: { provider, model },
+        qa: { provider, model },
+        reviewer: { provider, model },
       },
     };
     setBusy(true);
@@ -199,7 +201,10 @@ export function NewProjectPage() {
                   <select
                     className="select"
                     value={provider}
-                    onChange={(e) => setProvider(e.target.value as ProviderId)}
+                    onChange={(e) => {
+                      setProvider(e.target.value as ProviderId);
+                      setModel('');
+                    }}
                   >
                     <option value="claude">Claude (subscription login)</option>
                     <option value="codex">Codex (subscription login)</option>
@@ -207,6 +212,16 @@ export function NewProjectPage() {
                     <option value="mock">Mock agents (demo)</option>
                   </select>
                 </label>
+                <div className="field">
+                  <span>Model</span>
+                  <ModelSelect
+                    key={provider}
+                    provider={provider}
+                    value={model}
+                    onChange={setModel}
+                    label="Model"
+                  />
+                </div>
                 <label className="field">
                   Project name
                   <input
@@ -226,7 +241,8 @@ export function NewProjectPage() {
                 </label>
               </div>
               <span className="faint" style={{ fontSize: 12 }}>
-                More settings (team size, test command, merge rules) are in project settings.
+                Model availability depends on your account. Set different models per role, team size, tests
+                and merge rules in project settings.
               </span>
             </div>
           </details>
