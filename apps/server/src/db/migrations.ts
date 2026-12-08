@@ -125,4 +125,10 @@ export const migrations: string[] = [
   );
   CREATE INDEX plan_messages_project ON plan_messages(project_id, sequence);
   `,
+  `
+  ALTER TABLE plan_messages ADD COLUMN kind TEXT NOT NULL DEFAULT 'message';
+  CREATE UNIQUE INDEX plan_messages_brief ON plan_messages(project_id) WHERE kind = 'brief';
+  INSERT INTO plan_messages (id, project_id, role, content, created_at, kind)
+    SELECT 'brief_' || id, id, 'user', brief, created_at, 'brief' FROM projects;
+  `,
 ];

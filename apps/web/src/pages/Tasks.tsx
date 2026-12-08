@@ -9,8 +9,6 @@ import {
   type TaskStatus,
 } from '@control-room/shared';
 import { useProject } from '../layouts/ProjectLayout';
-import { PlanBanner } from '../components/PlanBanner';
-import { PlannerConversation } from '../components/PlannerConversation';
 import { revealDetail } from '../components/split';
 import { CloseIcon, ExternalIcon, PlusIcon } from '../components/icons';
 import { api } from '../lib/api';
@@ -74,21 +72,6 @@ export function TasksPage() {
   return (
     <div className="split">
       <section className="list" aria-label="Tasks">
-        {project.status !== 'active' && project.status !== 'done' && (
-          <div className="list-banner">
-            <PlanBanner detail={detail} base={`/projects/${project.id}`} />
-          </div>
-        )}
-        {(project.status === 'active' || project.status === 'done') && (
-          <div className="task-plan-actions">
-            <PlannerConversation detail={detail} />
-            {tasks.length > 0 && (
-              <a className="btn ghost" href={`/api/projects/${project.id}/plan.md`} download>
-                Download plan .md
-              </a>
-            )}
-          </div>
-        )}
         <div className="list-head">
           <div className="chips" role="group" aria-label="Filter tasks">
             {FILTERS.filter((f) => f.key === 'all' || counts[f.key] || f.key === filterKey).map((f) => (
@@ -116,7 +99,9 @@ export function TasksPage() {
         {visible.length === 0 ? (
           <div className="empty">
             {tasks.length === 0
-              ? 'No tasks yet. Generate a plan or add one.'
+              ? project.status === 'plan_waiting'
+                ? 'The planner needs your answer before finishing the plan. Open Planner to reply.'
+                : 'No tasks yet. Open Planner to generate a plan, or add a task.'
               : `No ${filter.label.toLowerCase()} tasks.`}
           </div>
         ) : (
@@ -160,7 +145,9 @@ export function TasksPage() {
           </div>
         ) : (
           <div className="empty">
-            {tasks.length === 0 ? 'Tasks appear here once there is a plan.' : 'Select a task.'}
+            {tasks.length === 0
+              ? 'Tasks appear here once the planner has resolved your requirements.'
+              : 'Select a task.'}
           </div>
         )}
       </section>

@@ -69,11 +69,18 @@ export type PlanOutput = z.infer<typeof planSchema>;
 /** A chat reply may explain the current plan without proposing a replacement. */
 export const plannerReplySchema = z
   .object({
+    status: z.enum(['needs_input', 'ready', 'discussion']).optional(),
     message: str(20000).optional(),
     milestones: planSchema.shape.milestones.optional(),
   })
   .refine((reply) => Boolean(reply.message || reply.milestones), {
     message: 'Return a message or an updated plan',
+  })
+  .refine((reply) => reply.status !== 'needs_input' || Boolean(reply.message), {
+    message: 'A clarification request must include a question',
+  })
+  .refine((reply) => reply.status !== 'discussion' || Boolean(reply.message), {
+    message: 'A discussion reply must include a message',
   });
 
 const option = z.object({ label: str(200), detail: z.string().max(1000).default('') });

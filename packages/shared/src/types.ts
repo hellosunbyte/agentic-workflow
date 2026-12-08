@@ -17,7 +17,7 @@ export interface ProviderChoice {
   model?: string;
 }
 
-export type ProjectStatus = 'draft' | 'planning' | 'plan_review' | 'active' | 'done';
+export type ProjectStatus = 'draft' | 'planning' | 'plan_waiting' | 'plan_review' | 'active' | 'done';
 
 export interface MergeRules {
   /** Auto-merge when tests pass, the reviewer approves and the change is low risk. */
@@ -137,6 +137,17 @@ export interface PlanMessage {
   projectId: string;
   role: 'user' | 'assistant';
   content: string;
+  createdAt: string;
+  /** The saved project brief is always the first message, including for older projects. */
+  kind?: 'brief';
+}
+
+export interface PlannerNotification {
+  id: string;
+  projectId: string;
+  projectName: string;
+  kind: 'question' | 'ready' | 'error';
+  message: string;
   createdAt: string;
 }
 

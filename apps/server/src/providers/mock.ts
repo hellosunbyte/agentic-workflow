@@ -1,13 +1,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import type { PlanMessage } from '@control-room/shared';
 import type { AgentProvider, AgentRunRequest, AgentRunResult } from './types';
 
 type Script = (req: AgentRunRequest) => string | Promise<string>;
 
 /**
  * Deterministic stand-in for a model, for demos (AGENT_PROVIDER_OVERRIDE=mock) and tests.
- * - planner: turns the brief's sentences into two milestones of tasks
+ * - planner: clarifies questions in the brief before returning two milestones of tasks
  * - developer: writes notes/task-<n>.md; asks you a question when the task title ends with "?"
  * - qa: passes; reviewer: approves
  * Pass a script to override any of it.
@@ -59,7 +60,37 @@ function mockPlan(prompt: string): string {
     .filter((s) => s.length > 8)
     .slice(0, 6);
   const items = sentences.length ? sentences : ['Set up the project', 'Build the first feature'];
-  const tasks = items.map((s, i) => ({
+  const historyLine = /Planner conversation, oldest first:\n([^\n]+)/.exec(prompt)?.[1];
+  const history: Pick<PlanMessage, 'role' | 'content' | 'kind'>[] = historyLine
+    ? JSON.parse(historyLine)
+    : [];
+  const questions = items.filter((s) => s.endsWith('?'));
+  const answers = new Map<string, string>();
+  let pending: string | undefined;
+  for (const message of history) {
+    if (message.kind === 'brief') continue;
+    if (message.role === 'assistant') {
+      pending = questions.find((question) => message.content === `Before I finish the plan: ${question}`);
+    } else if (pending) {
+      answers.set(pending, message.content);
+      pending = undefined;
+    }
+  }
+  const question = questions.find((q) => !answers.has(q));
+  if (question)
+    return JSON.stringify({ status: 'needs_input', message: `Before I finish the plan: ${question}` });
+  const latest = history.filter((m) => m.role === 'user' && !m.kind).at(-1);
+  if (!questions.length && latest && /\?$|^(why|how|explain|what)\b/i.test(latest.content)) {
+    return JSON.stringify({
+      status: 'discussion',
+      message:
+        'The plan groups independent tasks so developers can work in parallel, and dependencies keep prerequisite work first (mock planner).',
+    });
+  }
+  const resolved = items.map((item) =>
+    answers.has(item) ? `${item.replace(/\?$/, '')}: ${answers.get(item)}` : item,
+  );
+  const tasks = resolved.map((s, i) => ({
     key: `t${i + 1}`,
     title: s.length > 70 ? s.slice(0, 67) + '…' : s,
     body: `Implement: ${s}.`,
@@ -68,6 +99,8 @@ function mockPlan(prompt: string): string {
   }));
   const half = Math.ceil(tasks.length / 2);
   const plan = {
+    status: 'ready',
+    message: 'The plan is ready for your review. All planning questions have been answered.',
     milestones: [
       { title: 'Foundations', tasks: tasks.slice(0, half) },
       { title: 'Complete the brief', tasks: tasks.slice(half) },

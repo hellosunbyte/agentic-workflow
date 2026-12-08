@@ -10,6 +10,7 @@ import { useResource } from '../lib/live';
 const STATUS: Record<ProjectStatus, { text: string; tone: string }> = {
   draft: { text: 'No plan yet', tone: 'idle' },
   planning: { text: 'Planning', tone: 'working' },
+  plan_waiting: { text: 'Planner needs your answer', tone: 'attention' },
   plan_review: { text: 'Plan ready for you', tone: 'attention' },
   active: { text: 'Active', tone: 'working' },
   done: { text: 'Done', tone: 'done' },
@@ -83,6 +84,11 @@ export function ProjectsPage() {
                   </div>
                   <div className="project-badges">
                     <span className={`pill tone-${s.tone}`}>{s.text}</span>
+                    {p.status === 'plan_waiting' && (
+                      <Link className="link" to={`/projects/${p.id}/canvas?planner=1`}>
+                        Answer planner
+                      </Link>
+                    )}
                     {st.decisionsOpen > 0 && (
                       <Link className="pill tone-attention" to={`/projects/${p.id}/decisions`}>
                         {plural(st.decisionsOpen, 'decision')} waiting

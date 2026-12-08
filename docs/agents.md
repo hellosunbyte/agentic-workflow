@@ -18,11 +18,21 @@ change files.
 
 ## Discussing the draft plan
 
-Before approval, the founder can chat with the planner from the Canvas or Tasks page. Each turn
-includes the project brief, saved conversation, and current draft tasks, so manual edits are part
-of the planner's context. The planner can answer a question without changing tasks, or return a
-revised plan for review. Failed turns keep the existing draft. Messages are stored in the project
-database and survive server restarts.
+The planner can return a clarification request on its first turn or any later turn. That puts the
+project in `plan_waiting`, marks the planner as waiting, and creates an actionable in-app
+notification. No plan approval or regeneration can skip an unresolved question. A founder's reply
+resumes planning; the agent can ask another question or explicitly mark the plan ready.
+
+The conversation begins with a saved snapshot of the project brief. Each turn includes the current
+brief, saved conversation, and actual draft tasks, so manual edits are part of the planner's
+context. The planner can discuss an already-ready plan without changing tasks, or return a revised
+plan for review. Failed turns keep the draft, and failures or restarts preserve unresolved
+questions. Messages and question/readiness events are stored in the project database.
+
+The project header's **Planner** button, planner node, and notification inbox open the same
+conversation. Ready-plan notifications expose review, Markdown download, and explicit approval
+inside that conversation instead of a banner over the canvas. Dismissing a toast does not remove a
+pending question or ready plan from the inbox.
 
 Plan generation and chat reserve the planning state while a model is working. Draft task edits
 and approval wait until that turn finishes, preventing a revision from replacing concurrent edits.

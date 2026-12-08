@@ -1,6 +1,7 @@
 import { isLocalRepo } from '@control-room/shared';
 import type { Store } from '../db/store';
 import type { Tracker } from '../github';
+import { planQuestionMessage, planQuestions } from '../services/plan-questions';
 import { parseOutput, plannerReplySchema, type PlanOutput } from './output';
 import { PLANNER_CHAT_SYSTEM, PLANNER_SYSTEM, plannerContext, plannerPrompt } from './prompts';
 import type { AgentRunner } from './runner';
@@ -35,6 +36,11 @@ export class Planner {
       return;
     }
     const tasksBefore = this.store.listTasks(projectId);
+    const wasWaiting = this.store.isPlanWaiting(projectId);
+    if (!conversation && wasWaiting) {
+      this.inFlight.delete(projectId);
+      return;
+    }
     if (tasksBefore.some((t) => t.status !== 'draft')) {
       this.inFlight.delete(projectId);
       return;
@@ -60,44 +66,67 @@ export class Planner {
             tasksBefore,
             this.store.listPlanMessages(projectId),
           ),
-          conversation ? 'Respond to the latest user message.' : 'Generate the complete plan.',
+          conversation
+            ? 'Respond to the latest user message. Continue planning after clarification answers, asking another question if needed.'
+            : 'Start planning. Ask for clarification if needed; return the complete plan only when ready.',
         ].join('\n\n'),
         cwd,
         access: 'read-only',
         activity: conversation ? 'Responding to plan feedback' : 'Writing the plan',
       });
       const reply = parseOutput(plannerReplySchema, result.text);
-      if (!conversation && !reply.milestones) throw new Error('The planner did not return a plan');
+      const inferredStatus =
+        reply.status ?? (reply.milestones ? 'ready' : wasWaiting || !hadDraft ? 'needs_input' : 'discussion');
+      const questions = planQuestions(
+        reply.milestones
+          ? reply.milestones.flatMap((m) => m.tasks.map((t) => t.title))
+          : tasksBefore.map((t) => t.title),
+      );
+      const interceptQuestions = questions.length > 0 && inferredStatus === 'ready';
+      const status = interceptQuestions ? 'needs_input' : inferredStatus;
+      if (status === 'ready' && !reply.milestones && !hadDraft) {
+        throw new Error('The planner marked the plan ready without returning any tasks');
+      }
+      const waiting = status === 'needs_input' || (wasWaiting && status !== 'ready');
       this.store.tx(() => {
-        const counts = reply.milestones
-          ? this.savePlan(projectId, { milestones: reply.milestones })
-          : undefined;
+        const counts =
+          status === 'ready' && reply.milestones
+            ? this.savePlan(projectId, { milestones: reply.milestones })
+            : undefined;
         const hasDraft = this.store.listTasks(projectId).some((t) => t.status === 'draft');
-        this.store.updateProject(projectId, { status: hasDraft ? 'plan_review' : 'draft' });
+        const message =
+          (interceptQuestions ? planQuestionMessage(questions) : reply.message) ??
+          (counts
+            ? `The plan is ready: ${counts.milestones} milestones and ${counts.tasks} tasks. Review it or tell me what you would like to change.`
+            : 'The plan is ready for your approval.');
+        this.store.updateProject(projectId, {
+          status: waiting ? 'plan_waiting' : hasDraft ? 'plan_review' : 'draft',
+        });
         this.store.updateAgent(planner.id, {
-          status: 'idle',
-          activity: hasDraft ? 'Plan ready for your approval' : '',
+          status: waiting ? 'waiting' : 'idle',
+          activity: waiting ? message.slice(0, 240) : hasDraft ? 'Plan ready for your approval' : '',
           currentTaskId: null,
         });
-        this.store.addPlanMessage(
-          projectId,
-          'assistant',
-          reply.message ??
-            `The plan is ready: ${counts!.milestones} milestones and ${counts!.tasks} tasks. Review it or tell me what you would like to change.`,
-        );
+        this.store.addPlanMessage(projectId, 'assistant', message);
         this.store.addEvent({
           projectId,
           agentId: planner.id,
-          type: counts ? 'plan.ready' : 'plan.replied',
-          message: counts
-            ? `${planner.name} planned ${counts.milestones} milestones and ${counts.tasks} tasks`
-            : `${planner.name} replied to your message`,
+          type:
+            status === 'needs_input' ? 'plan.question' : status === 'ready' ? 'plan.ready' : 'plan.replied',
+          message,
         });
       });
     } catch (e) {
       const msg = (e as Error).message;
-      this.store.updateProject(projectId, { status: hadDraft ? 'plan_review' : 'draft' });
-      this.store.updateAgent(planner.id, { status: 'idle', activity: '', currentTaskId: null });
+      if (!this.store.getProject(projectId)) return;
+      this.store.updateProject(projectId, {
+        status: wasWaiting ? 'plan_waiting' : hadDraft ? 'plan_review' : 'draft',
+      });
+      this.store.updateAgent(planner.id, {
+        status: wasWaiting ? 'waiting' : 'idle',
+        activity: wasWaiting ? 'Waiting for your answer; the last attempt failed' : '',
+        currentTaskId: null,
+      });
       this.store.addEvent({ projectId, agentId: planner.id, type: 'plan.failed', message: msg });
     } finally {
       this.inFlight.delete(projectId);
@@ -139,7 +168,18 @@ export class Planner {
   /** Publishes draft tasks as GitHub issues and starts the project. */
   async approve(projectId: string): Promise<void> {
     const project = this.store.getProject(projectId);
-    if (!project || project.status !== 'plan_review' || this.inFlight.has(projectId)) {
+    if (
+      !project ||
+      project.status !== 'plan_review' ||
+      this.store.isPlanWaiting(projectId) ||
+      planQuestions(
+        this.store
+          .listTasks(projectId)
+          .filter((t) => t.status === 'draft')
+          .map((t) => t.title),
+      ).length ||
+      this.inFlight.has(projectId)
+    ) {
       throw new Error('No plan waiting for approval');
     }
     // Reserve the plan before publishing issues, so chat or edits cannot replace it mid-publish.

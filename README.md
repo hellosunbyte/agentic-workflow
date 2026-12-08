@@ -33,7 +33,7 @@ npm run dev
 
 Open http://127.0.0.1:5173. You get a paused sample project to look around. To watch agents
 work, create a new project: any `owner/name` works in fake mode. End a sentence of the brief with
-`?` to see an agent stop and ask you.
+`?` to try the planner's clarification flow: answer its notification before the plan is finished.
 
 ## Use it for real
 
@@ -83,9 +83,11 @@ brief ─▶ planner ─▶ plan (you approve) ─▶ issues labelled `ready`
                     merge gate: your rules ─▶ auto-merge (`done`) or hold for you (`needs-decision`)
 ```
 
-- **Plan approval.** Nothing starts until you approve the plan. Chat with the planner to ask
-  questions or request changes, or edit and remove tasks yourself. Download the current plan as
-  Markdown before sharing it or approving it.
+- **Planning conversation.** The planner reads the brief and works toward a plan. When it needs
+  a decision, it pauses and notifies you. Open the notification, answer in chat, and planning
+  resumes. Further questions repeat that cycle until the plan is ready.
+- **Plan approval.** A ready-plan notification opens the conversation and review actions. Nothing
+  starts until you approve. Ask for changes, edit tasks yourself, or download the plan as Markdown.
 - **Dispatcher.** Every few seconds it hands unblocked tasks to free developers, gives the oldest PR
   to QA and to the reviewer, and stops starting work when the weekly budget is spent.
 - **QA and review.** Failed QA goes back to the developer with the report; after three failed attempts
@@ -98,16 +100,26 @@ brief ─▶ planner ─▶ plan (you approve) ─▶ issues labelled `ready`
 
 ### Review and refine a plan
 
-After generating a plan, open **Chat with planner** on the project's Canvas or Tasks page. Ask
-why a task is needed, clarify a requirement, or request a change such as "Split the authentication
-work into smaller tasks and postpone the reporting dashboard." The planner receives the brief,
-conversation, and current tasks, including your manual edits. Questions can be answered without
-changing the plan; requested revisions update the draft for you to review. The conversation is
-saved with the project, so it is still there after refreshing or restarting the server.
+The planner node shows its progress after you describe a project. If a requirement needs your
+input, the node switches to **needs your answer** and an in-app notification shows the question.
+Click it to open the conversation, beginning with your project brief. Reply with your decision;
+the planner continues, asking another question if needed. It cannot produce an approvable plan or
+start developers while a clarification is unresolved.
 
-While the planner is responding, wait for it to finish before editing or approving tasks. If an
-attempt fails, the previous draft stays available. **Approve plan** remains the step that starts
-work; chatting does not approve it.
+When the plan is ready, another notification opens the same conversation with **Review tasks**,
+**Download plan .md**, and **Approve plan**. The notification inbox keeps pending questions and
+ready plans accessible even after you dismiss a toast. You can also click the planner node or the
+**Planner** button in the project header at any time.
+
+Ask why a task is needed or request a change such as "Split the authentication work into smaller
+tasks and postpone the reporting dashboard." The planner receives the brief, conversation, and
+current tasks, including your manual edits. Discussion can leave tasks unchanged; revisions update
+the draft for review. The conversation is saved with the project and survives refreshes and server
+restarts.
+
+While the planner is responding, wait before editing or approving tasks. Failed attempts keep the
+saved draft and conversation; unresolved questions stay blocked until answered. **Approve plan**
+remains the step that starts work; chatting does not approve it.
 
 Use **Download plan .md** to save the current milestones, tasks, acceptance criteria, and task
 dependencies as a Markdown file. The download reflects the latest saved edits.

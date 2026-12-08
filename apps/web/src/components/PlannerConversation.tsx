@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { Link } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import type { PlanMessage, ProjectDetail } from '@control-room/shared';
 import { api } from '../lib/api';
 import { useResource } from '../lib/live';
@@ -10,38 +10,60 @@ import './PlannerConversation.css';
 export function PlannerConversation({
   detail,
   disabled = false,
+  showTrigger = true,
   onPendingChange,
+  onProjectChange,
 }: {
   detail: ProjectDetail;
   disabled?: boolean;
+  showTrigger?: boolean;
   onPendingChange?(pending: boolean): void;
+  onProjectChange?(): Promise<void>;
 }) {
-  const [open, setOpen] = useState(false);
+  const [params, setParams] = useSearchParams();
+  const open = params.get('planner') === '1';
   const trigger = useRef<HTMLButtonElement>(null);
+  const previousFocus = useRef<HTMLElement | null>(null);
+  const wasOpen = useRef(false);
+  if (open && !wasOpen.current) previousFocus.current = document.activeElement as HTMLElement | null;
+  wasOpen.current = open;
   const approved = detail.project.status === 'active' || detail.project.status === 'done';
+  const setOpen = (value: boolean) =>
+    setParams(
+      (current) => {
+        const next = new URLSearchParams(current);
+        if (value) next.set('planner', '1');
+        else next.delete('planner');
+        return next;
+      },
+      { replace: true },
+    );
   const close = () => {
     setOpen(false);
-    trigger.current?.focus();
+    (trigger.current ?? previousFocus.current)?.focus();
   };
 
   return (
     <>
-      <button
-        ref={trigger}
-        type="button"
-        className="btn ghost"
-        disabled={disabled}
-        aria-haspopup="dialog"
-        onClick={() => setOpen(true)}
-      >
-        {approved ? 'Plan conversation' : 'Chat with planner'}
-      </button>
+      {showTrigger && (
+        <button
+          ref={trigger}
+          type="button"
+          className="btn ghost"
+          disabled={disabled}
+          aria-haspopup="dialog"
+          onClick={() => setOpen(true)}
+        >
+          {approved ? 'Plan conversation' : 'Chat with planner'}
+        </button>
+      )}
       {open && (
         <PlannerChat
           key={detail.project.id}
           detail={detail}
           onClose={close}
           onPendingChange={onPendingChange}
+          onProjectChange={onProjectChange}
         />
       )}
     </>
@@ -52,10 +74,12 @@ function PlannerChat({
   detail,
   onClose,
   onPendingChange,
+  onProjectChange,
 }: {
   detail: ProjectDetail;
   onClose(): void;
   onPendingChange?: (pending: boolean) => void;
+  onProjectChange?: () => Promise<void>;
 }) {
   const { project, agents, tasks, events } = detail;
   const endpoint = `/api/projects/${project.id}/plan/messages`;
@@ -63,6 +87,8 @@ function PlannerChat({
   const [content, setContent] = useState('');
   const [error, setError] = useState<string>();
   const [waiting, setWaiting] = useState(false);
+  const [actionBusy, setActionBusy] = useState(false);
+  const actionInFlight = useRef(false);
   const sending = useRef(false);
   const beforeSend = useRef({ assistantId: '', eventId: 0 });
   const lastEventId = useRef(events[0]?.id);
@@ -71,6 +97,8 @@ function PlannerChat({
   const thread = useRef<HTMLDivElement>(null);
   const planner = agents.find((a) => a.role === 'planner')?.name ?? 'Planner';
   const approved = project.status === 'active' || project.status === 'done';
+  const needsAnswer = project.status === 'plan_waiting';
+  const ready = project.status === 'plan_review';
   const pending = waiting || project.status === 'planning';
   const lastAssistant = messages
     ?.slice()
@@ -97,14 +125,18 @@ function PlannerChat({
   }, [waiting, lastAssistant, lastFailure]);
 
   useEffect(() => {
+    if (project.status === 'plan_waiting') setWaiting(false);
+  }, [project.status]);
+
+  useEffect(() => {
     onPendingChange?.(pending);
     return () => onPendingChange?.(false);
   }, [pending, onPendingChange]);
 
   useEffect(() => {
-    if (approved || pending) dialog.current?.focus();
+    if (approved || pending || actionBusy) dialog.current?.focus();
     else composer.current?.focus();
-  }, [approved, pending]);
+  }, [approved, pending, actionBusy]);
 
   useEffect(() => {
     const el = thread.current;
@@ -114,7 +146,17 @@ function PlannerChat({
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     const text = content.trim();
-    if (!text || text.length > 5000 || pending || approved || loading || loadError || sending.current) return;
+    if (
+      !text ||
+      text.length > 5000 ||
+      pending ||
+      actionBusy ||
+      approved ||
+      loading ||
+      loadError ||
+      sending.current
+    )
+      return;
     sending.current = true;
     beforeSend.current = { assistantId: lastAssistant?.id ?? '', eventId: events[0]?.id ?? 0 };
     setWaiting(true);
@@ -128,6 +170,28 @@ function PlannerChat({
       setWaiting(false);
     } finally {
       sending.current = false;
+    }
+  };
+
+  const planAction = async (path: 'plan' | 'plan/approve') => {
+    if (actionInFlight.current || pending || approved || needsAnswer) return;
+    actionInFlight.current = true;
+    setActionBusy(true);
+    setError(undefined);
+    if (path === 'plan') {
+      beforeSend.current = { assistantId: lastAssistant?.id ?? '', eventId: events[0]?.id ?? 0 };
+      setWaiting(true);
+    }
+    try {
+      await api.post(`/api/projects/${project.id}/${path}`);
+      await onProjectChange?.();
+      await reload();
+    } catch (e) {
+      setError((e as Error).message);
+      if (path === 'plan') setWaiting(false);
+    } finally {
+      actionInFlight.current = false;
+      setActionBusy(false);
     }
   };
 
@@ -178,14 +242,69 @@ function PlannerChat({
             <CloseIcon size={18} />
           </button>
         </header>
-        {tasks.length > 0 && (
-          <div className="planner-plan-links">
-            <Link className="btn ghost sm" to={`/projects/${project.id}/tasks`} onClick={onClose}>
-              Review tasks
-            </Link>
-            <a className="btn ghost sm" href={`/api/projects/${project.id}/plan.md`} download>
-              Download plan .md
-            </a>
+        <div className={`planner-state ${needsAnswer ? 'needs-answer' : ready ? 'ready' : ''}`} role="status">
+          {pending ? (
+            <>
+              <Spinner size={14} /> {planner} is working on your plan
+            </>
+          ) : needsAnswer ? (
+            <>
+              <span className="status-dot" style={{ background: 'var(--attention)' }} /> {planner} needs your
+              answer
+            </>
+          ) : ready ? (
+            <>
+              <span className="status-dot" style={{ background: 'var(--done)' }} /> Plan ready for review ·{' '}
+              {tasks.filter((t) => t.status === 'draft').length} tasks
+            </>
+          ) : approved ? (
+            'Plan approved'
+          ) : (
+            'Start with your brief, then shape the plan together.'
+          )}
+        </div>
+        {(tasks.length > 0 || project.status === 'draft') && (
+          <div className="planner-plan-links" aria-label="Plan actions">
+            {tasks.length > 0 && (
+              <>
+                <Link className="btn ghost sm" to={`/projects/${project.id}/tasks`} onClick={onClose}>
+                  Review tasks
+                </Link>
+                <a className="btn ghost sm" href={`/api/projects/${project.id}/plan.md`} download>
+                  Download plan .md
+                </a>
+              </>
+            )}
+            {project.status === 'draft' && (
+              <button
+                type="button"
+                className="btn primary sm"
+                disabled={pending || actionBusy}
+                onClick={() => void planAction('plan')}
+              >
+                Generate plan
+              </button>
+            )}
+            {ready && (
+              <>
+                <button
+                  type="button"
+                  className="btn ghost sm"
+                  disabled={pending || actionBusy}
+                  onClick={() => void planAction('plan')}
+                >
+                  Regenerate
+                </button>
+                <button
+                  type="button"
+                  className="btn primary sm"
+                  disabled={pending || actionBusy}
+                  onClick={() => void planAction('plan/approve')}
+                >
+                  {actionBusy ? 'Please wait…' : 'Approve plan'}
+                </button>
+              </>
+            )}
           </div>
         )}
         <div
@@ -212,8 +331,13 @@ function PlannerChat({
             </div>
           )}
           {messages?.map((message) => (
-            <article key={message.id} className={`planner-message ${message.role}`}>
-              <div className="planner-message-author">{message.role === 'user' ? 'You' : planner}</div>
+            <article
+              key={message.id}
+              className={`planner-message ${message.role}${message.kind === 'brief' ? ' brief' : ''}`}
+            >
+              <div className="planner-message-author">
+                {message.kind === 'brief' ? 'Project brief' : message.role === 'user' ? 'You' : planner}
+              </div>
               <div className="planner-message-content">{message.content}</div>
             </article>
           ))}
@@ -243,9 +367,11 @@ function PlannerChat({
               rows={3}
               value={content}
               onChange={(e) => setContent(e.target.value)}
-              placeholder="What would you like to change or discuss?"
+              placeholder={
+                needsAnswer ? `Answer ${planner}’s question…` : 'What would you like to change or discuss?'
+              }
               maxLength={5000}
-              disabled={pending}
+              disabled={pending || actionBusy}
             />
             {error && (
               <div className="error-banner" role="alert">
@@ -253,13 +379,17 @@ function PlannerChat({
               </div>
             )}
             <div className="planner-composer-actions">
-              <span className="hint">Changes stay in draft until you approve.</span>
+              <span className="hint">
+                {needsAnswer
+                  ? 'The planner is paused until you answer.'
+                  : 'Changes stay in draft until you approve.'}
+              </span>
               <button
                 type="submit"
                 className="btn primary"
-                disabled={!content.trim() || pending || loading || !!loadError}
+                disabled={!content.trim() || pending || actionBusy || loading || !!loadError}
               >
-                {pending ? 'Waiting for planner…' : 'Send message'}
+                {pending ? 'Waiting for planner…' : needsAnswer ? 'Send answer' : 'Send message'}
               </button>
             </div>
           </form>

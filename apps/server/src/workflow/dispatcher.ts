@@ -3,6 +3,7 @@ import type { Pipeline } from '../agents/pipeline';
 import type { AgentRunner } from '../agents/runner';
 import type { Store } from '../db/store';
 import type { MergeGate } from './merge-gate';
+import { planQuestionMessage, planQuestions } from '../services/plan-questions';
 
 /**
  * The server loop. Every few seconds, for each running project it:
@@ -52,9 +53,20 @@ export class Dispatcher {
   /** After a restart nothing is really running: reset agents and requeue interrupted work. */
   recover() {
     for (const p of this.store.listProjects()) {
-      if (p.status === 'planning') {
+      const tasks = this.store.listTasks(p.id);
+      const legacyQuestions =
+        !['active', 'done'].includes(p.status) && tasks.every((t) => t.status === 'draft')
+          ? planQuestions(tasks.map((t) => t.title))
+          : [];
+      if (legacyQuestions.length && !this.store.isPlanWaiting(p.id)) {
+        const message = planQuestionMessage(legacyQuestions);
+        this.store.addPlanMessage(p.id, 'assistant', message);
+        this.store.addEvent({ projectId: p.id, type: 'plan.question', message });
+        this.store.updateProject(p.id, { status: 'plan_waiting' });
+      } else if (p.status === 'planning') {
+        const waiting = this.store.isPlanWaiting(p.id);
         this.store.updateProject(p.id, {
-          status: this.store.listTasks(p.id).length ? 'plan_review' : 'draft',
+          status: waiting ? 'plan_waiting' : this.store.listTasks(p.id).length ? 'plan_review' : 'draft',
         });
         this.store.addEvent({
           projectId: p.id,
@@ -64,8 +76,14 @@ export class Dispatcher {
         });
       }
       for (const a of this.store.listAgents(p.id)) {
-        if (a.status === 'working' || a.status === 'error') {
-          this.store.updateAgent(a.id, { status: 'idle', currentTaskId: null, activity: '' });
+        const waiting =
+          a.role === 'planner' && !['active', 'done'].includes(p.status) && this.store.isPlanWaiting(p.id);
+        if (a.status === 'working' || a.status === 'error' || waiting) {
+          this.store.updateAgent(a.id, {
+            status: waiting ? 'waiting' : 'idle',
+            currentTaskId: null,
+            activity: waiting ? 'Waiting for your answer' : '',
+          });
         }
       }
       for (const t of this.store.listTasks(p.id)) {

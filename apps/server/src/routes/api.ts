@@ -13,6 +13,7 @@ import { ensureTeam } from '../services/team';
 import { answerDecision, DecisionError } from '../services/decisions';
 import { checkLocalRepo, listDirs, LocalRepoError, prepareLocalRepo } from '../services/local-repo';
 import { planFilename, planMarkdown } from '../services/plan-markdown';
+import { planQuestions } from '../services/plan-questions';
 
 const providerChoice = z.object({
   provider: z.enum(['claude', 'codex', 'mock']),
@@ -212,6 +213,8 @@ export async function apiRoutes(app: FastifyInstance, ctx: AppContext) {
 
   /* ---------- plan ---------- */
 
+  app.get('/api/planner/notifications', async () => store.listPlannerNotifications());
+
   app.get<{ Params: { id: string } }>('/api/projects/:id/plan/messages', async (req, reply) => {
     if (!store.getProject(req.params.id)) return notFound(reply, 'Project');
     return store.listPlanMessages(req.params.id);
@@ -256,6 +259,11 @@ export async function apiRoutes(app: FastifyInstance, ctx: AppContext) {
     if (!project) return notFound(reply, 'Project');
     if (!hooks.generatePlan) return reply.code(501).send({ error: 'Planner not available' });
     if (project.status === 'planning') return reply.code(409).send({ error: 'Already planning' });
+    if (store.isPlanWaiting(project.id) || project.status === 'plan_waiting') {
+      return reply
+        .code(409)
+        .send({ error: 'Answer the planner’s question in chat before generating a plan' });
+    }
     if (project.status === 'active' || project.status === 'done') {
       return reply.code(409).send({ error: 'The plan is already approved' });
     }
@@ -272,7 +280,16 @@ export async function apiRoutes(app: FastifyInstance, ctx: AppContext) {
   app.post<{ Params: { id: string } }>('/api/projects/:id/plan/approve', async (req, reply) => {
     const project = store.getProject(req.params.id);
     if (!project) return notFound(reply, 'Project');
-    if (project.status !== 'plan_review')
+    if (
+      project.status !== 'plan_review' ||
+      store.isPlanWaiting(project.id) ||
+      planQuestions(
+        store
+          .listTasks(project.id)
+          .filter((t) => t.status === 'draft')
+          .map((t) => t.title),
+      ).length
+    )
       return reply.code(409).send({ error: 'No plan waiting for approval' });
     if (!hooks.approvePlan) return reply.code(501).send({ error: 'Planner not available' });
     await hooks.approvePlan(project.id);

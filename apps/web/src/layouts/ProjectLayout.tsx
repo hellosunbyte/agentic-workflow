@@ -1,8 +1,9 @@
-import { Link, Outlet, useOutletContext, useParams } from 'react-router';
+import { Link, Outlet, useLocation, useOutletContext, useParams } from 'react-router';
 import type { ProjectDetail, ProjectSummary } from '@control-room/shared';
 import { GearIcon } from '../components/icons';
 import { Switch } from '../components/Switch';
 import { TopBar } from '../components/TopBar';
+import { PlannerConversation } from '../components/PlannerConversation';
 import { api } from '../lib/api';
 import { useResource } from '../lib/live';
 
@@ -18,8 +19,13 @@ export function useProject(): ProjectOutlet {
 
 export function ProjectLayout() {
   const { projectId = '' } = useParams();
+  const location = useLocation();
   const base = `/projects/${projectId}`;
-  const { data, error, reload } = useResource<ProjectDetail>(`/api/projects/${projectId}`);
+  const { data: resource, error, reload } = useResource<ProjectDetail>(`/api/projects/${projectId}`);
+  // A notification can navigate between projects while the previous resource is still cached.
+  const data = resource?.project.id === projectId ? resource : undefined;
+  const plannerSearch = new URLSearchParams(location.search);
+  plannerSearch.set('planner', '1');
 
   const tabs = [
     { label: 'Canvas', to: `${base}/canvas` },
@@ -40,6 +46,20 @@ export function ProjectLayout() {
         actions={
           data && (
             <>
+              <Link
+                to={`${location.pathname}?${plannerSearch}`}
+                className="btn ghost sm"
+                aria-label={
+                  data.project.status === 'plan_waiting'
+                    ? 'Planner needs your answer'
+                    : 'Open planner conversation'
+                }
+              >
+                {data.project.status === 'plan_waiting' && (
+                  <span className="status-dot" style={{ background: 'var(--attention)' }} />
+                )}
+                Planner
+              </Link>
               <Switch
                 checked={data.project.running}
                 onChange={setRunning}
@@ -61,7 +81,10 @@ export function ProjectLayout() {
           </Link>
         </div>
       ) : data ? (
-        <Outlet context={{ detail: data, reload, base } satisfies ProjectOutlet} />
+        <>
+          <Outlet context={{ detail: data, reload, base } satisfies ProjectOutlet} />
+          <PlannerConversation key={projectId} detail={data} showTrigger={false} onProjectChange={reload} />
+        </>
       ) : (
         <div className="empty">Loading…</div>
       )}

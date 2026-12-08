@@ -3,8 +3,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
+import Database from 'better-sqlite3';
 import { buildApp } from '../src/app';
-import { openDatabase } from '../src/db/database';
+import { migrate, openDatabase } from '../src/db/database';
+import { migrations } from '../src/db/migrations';
 import { Store } from '../src/db/store';
 import { createEngine } from '../src/engine';
 import { FakeGitHub } from '../src/github';
@@ -96,6 +98,7 @@ describe('planner conversation', () => {
     const s = await setup();
     await s.engine.planner.generate(s.project.id);
     expect((await s.app.inject(`${s.url}/plan/messages`)).json()).toMatchObject([
+      { role: 'user', kind: 'brief', content: s.project.brief },
       { role: 'assistant', content: initialPlan.message },
     ]);
     const tasks = s.store.listTasks(s.project.id);
@@ -109,7 +112,7 @@ describe('planner conversation', () => {
     expect(s.store.listTasks(s.project.id)[0]!.title).toBe('Build the accessible editor');
     expect(s.requests.at(-1)!.prompt).toContain('Build the accessible editor');
     expect(s.requests.at(-1)!.prompt).toContain(tasks[0]!.id);
-    expect(s.requests.at(-1)!.systemPrompt).toContain('For questions or discussion');
+    expect(s.requests.at(-1)!.systemPrompt).toContain('without changing the plan');
 
     s.setReply(() =>
       JSON.stringify({
@@ -135,6 +138,7 @@ describe('planner conversation', () => {
     expect(s.store.getProject(s.project.id)).toMatchObject({ status: 'plan_review', running: false });
     const messages = (await s.app.inject(`${s.url}/plan/messages`)).json();
     expect(messages.map((m: { role: string }) => m.role)).toEqual([
+      'user',
       'assistant',
       'user',
       'assistant',
@@ -150,16 +154,236 @@ describe('planner conversation', () => {
     s.setReply(() => JSON.stringify({ message: 'Should the editor support offline work?' }));
     expect((await s.send('Help me clarify the requirements first.')).statusCode).toBe(202);
     await s.finished();
-    expect(s.store.getProject(s.project.id)!.status).toBe('draft');
+    expect(s.store.getProject(s.project.id)!.status).toBe('plan_waiting');
     expect(s.store.listTasks(s.project.id)).toEqual([]);
     expect(s.store.listPlanMessages(s.project.id)).toMatchObject([
+      { role: 'user', kind: 'brief', content: s.project.brief },
       { role: 'user', content: 'Help me clarify the requirements first.' },
       { role: 'assistant', content: 'Should the editor support offline work?' },
     ]);
     s.setReply(() => JSON.stringify(initialPlan));
-    await s.engine.planner.generate(s.project.id);
+    await s.send('Yes, support offline work.');
+    await s.finished();
     expect(s.requests.at(-1)!.prompt).toContain('Should the editor support offline work?');
     expect(s.store.getProject(s.project.id)!.status).toBe('plan_review');
+  });
+
+  it('pauses initial generation for successive questions and only notifies ready after the answers', async () => {
+    const s = await setup();
+    s.setReply(() => JSON.stringify({ status: 'needs_input', message: 'Should the editor work offline?' }));
+    expect((await s.app.inject({ method: 'POST', url: `${s.url}/plan` })).statusCode).toBe(202);
+    await s.finished();
+    expect(s.store.getProject(s.project.id)!.status).toBe('plan_waiting');
+    expect(s.store.listAgents(s.project.id).find((a) => a.role === 'planner')).toMatchObject({
+      status: 'waiting',
+    });
+    expect(s.store.listTasks(s.project.id)).toEqual([]);
+    expect(s.github.snapshot('me/editor').issues).toHaveLength(0);
+    const first = (await s.app.inject('/api/planner/notifications')).json();
+    expect(first).toMatchObject([
+      {
+        projectId: s.project.id,
+        projectName: s.project.name,
+        kind: 'question',
+        message: 'Should the editor work offline?',
+      },
+    ]);
+    expect((await s.app.inject('/api/planner/notifications')).json()).toEqual(first);
+    expect((await s.app.inject({ method: 'POST', url: `${s.url}/plan` })).statusCode).toBe(409);
+    expect((await s.app.inject({ method: 'POST', url: `${s.url}/plan/approve` })).statusCode).toBe(409);
+    await expect(s.engine.planner.approve(s.project.id)).rejects.toThrow('No plan');
+    const runCount = s.store.listRuns(s.project.id).length;
+    await s.engine.planner.generate(s.project.id);
+    expect(s.store.listRuns(s.project.id)).toHaveLength(runCount);
+
+    s.setReply(() =>
+      JSON.stringify({
+        ...initialPlan,
+        status: 'needs_input',
+        message: 'Should offline changes sync across devices?',
+      }),
+    );
+    await s.send('Yes, it should work offline.');
+    await s.finished();
+    expect(s.store.getProject(s.project.id)!.status).toBe('plan_waiting');
+    // Even an over-eager response containing tasks must not finalize them while asking a question.
+    expect(s.store.listTasks(s.project.id)).toEqual([]);
+    const second = (await s.app.inject('/api/planner/notifications')).json();
+    expect(second).toMatchObject([
+      { kind: 'question', message: 'Should offline changes sync across devices?' },
+    ]);
+    expect(second[0].id).not.toBe(first[0].id);
+
+    s.setReply(() => JSON.stringify({ ...initialPlan, status: 'ready' }));
+    await s.send('Yes, sync when the connection returns.');
+    await s.finished();
+    expect(s.requests.at(-1)!.prompt).toContain('Should the editor work offline?');
+    expect(s.requests.at(-1)!.prompt).toContain('Yes, it should work offline.');
+    expect(s.requests.at(-1)!.prompt).toContain('Should offline changes sync across devices?');
+    expect(s.store.getProject(s.project.id)!.status).toBe('plan_review');
+    const ready = (await s.app.inject('/api/planner/notifications')).json();
+    expect(ready).toMatchObject([{ kind: 'ready', message: initialPlan.message }]);
+    expect((await s.app.inject('/api/planner/notifications')).json()).toEqual(ready);
+    expect(s.store.listPlanMessages(s.project.id)[0]).toMatchObject({
+      kind: 'brief',
+      role: 'user',
+      content: s.project.brief,
+    });
+    expect(s.store.listTasks(s.project.id)).toHaveLength(2);
+    await s.engine.planner.approve(s.project.id);
+    expect((await s.app.inject('/api/planner/notifications')).json()).toEqual([]);
+  });
+
+  it('keeps a previous draft unapproved through clarification failures and discussion-only answers', async () => {
+    const s = await setup();
+    await s.engine.planner.generate(s.project.id);
+    const tasks = s.store.listTasks(s.project.id);
+    s.setReply(() => JSON.stringify({ status: 'needs_input', message: 'Which export format do you want?' }));
+    await s.send('Change the publishing step.');
+    await s.finished();
+    expect(s.store.getProject(s.project.id)!.status).toBe('plan_waiting');
+    expect(s.store.listTasks(s.project.id)).toEqual(tasks);
+    s.setReply(() => 'A malformed result');
+    await s.send('PDF please.');
+    await s.finished();
+    expect(s.store.getProject(s.project.id)!.status).toBe('plan_waiting');
+    expect(s.store.listTasks(s.project.id)).toEqual(tasks);
+    const failed = (await s.app.inject('/api/planner/notifications')).json();
+    expect(failed.map((n: { kind: string }) => n.kind).sort()).toEqual(['error', 'question']);
+    s.setReply(() => JSON.stringify({ status: 'discussion', message: 'PDF is a portable format.' }));
+    await s.send('Please continue.');
+    await s.finished();
+    expect(s.store.getProject(s.project.id)!.status).toBe('plan_waiting');
+    expect((await s.app.inject('/api/planner/notifications')).json()).toMatchObject([{ kind: 'question' }]);
+    expect((await s.app.inject({ method: 'POST', url: `${s.url}/plan/approve` })).statusCode).toBe(409);
+    // The durable question guard also protects callers if an old/stale state says review.
+    s.store.updateProject(s.project.id, { status: 'plan_review' });
+    expect((await s.app.inject('/api/planner/notifications')).json()).toMatchObject([{ kind: 'question' }]);
+    await expect(s.engine.planner.approve(s.project.id)).rejects.toThrow('No plan');
+  });
+
+  it('the default mock asks its brief questions and resumes from persisted answers', async () => {
+    const s = await setup();
+    s.store.updateProject(s.project.id, {
+      brief: 'Build an editor. Should it work offline? Which file format should it export?',
+    });
+    s.setReply(async () => (await new MockProvider().run(s.requests.at(-1)!)).text);
+    await s.engine.planner.generate(s.project.id);
+    expect(s.store.getProject(s.project.id)!.status).toBe('plan_waiting');
+    expect(s.store.listPlanMessages(s.project.id).at(-1)!.content).toContain('Should it work offline?');
+    await s.send('Yes, support offline editing.');
+    await s.finished();
+    expect(s.store.getProject(s.project.id)!.status).toBe('plan_waiting');
+    expect(s.store.listPlanMessages(s.project.id).at(-1)!.content).toContain(
+      'Which file format should it export?',
+    );
+    await s.send('Export PDF files.');
+    await s.finished();
+    expect(s.store.getProject(s.project.id)!.status).toBe('plan_review');
+    const tasks = s.store.listTasks(s.project.id);
+    expect(tasks).toHaveLength(3);
+    expect(tasks.every((t) => !t.title.endsWith('?'))).toBe(true);
+    expect(tasks[1]!.body).toContain('Yes, support offline editing.');
+    expect(tasks[2]!.body).toContain('Export PDF files.');
+  });
+
+  it('treats question tasks in legacy or ready output as clarification instead of a finished plan', async () => {
+    const s = await setup();
+    s.setReply(() =>
+      JSON.stringify({
+        ...initialPlan,
+        status: 'ready',
+        milestones: [
+          {
+            title: 'Clarification',
+            tasks: [
+              { ...initialPlan.milestones[0]!.tasks[0], title: 'Which payment provider should we use?' },
+            ],
+          },
+        ],
+      }),
+    );
+    await s.engine.planner.generate(s.project.id);
+    expect(s.store.getProject(s.project.id)!.status).toBe('plan_waiting');
+    expect(s.store.listTasks(s.project.id)).toEqual([]);
+    expect(s.store.listPlanMessages(s.project.id).at(-1)!.content).toContain(
+      'Which payment provider should we use?',
+    );
+    expect(s.store.listPlannerNotifications()).toMatchObject([{ kind: 'question' }]);
+    s.setReply(() => JSON.stringify(initialPlan));
+    await s.send('Use Stripe.');
+    await s.finished();
+    expect(s.store.getProject(s.project.id)!.status).toBe('plan_review');
+  });
+
+  it('upgrades old unapproved question tasks into one waiting turn without touching approved projects', async () => {
+    const s = await setup();
+    const task = s.store.createTask({ projectId: s.project.id, title: 'Which authentication provider?' });
+    s.store.updateProject(s.project.id, { status: 'plan_review' });
+    s.store.addEvent({ projectId: s.project.id, type: 'plan.ready', message: 'Old plan ready' });
+    expect((await s.app.inject({ method: 'POST', url: `${s.url}/plan/approve` })).statusCode).toBe(409);
+    for (const status of ['active', 'done'] as const) {
+      const project = s.store.createProject({
+        name: status,
+        brief: 'Already approved',
+        repo: `me/${status}`,
+      });
+      ensureTeam(s.store, project);
+      s.store.createTask({ projectId: project.id, title: 'An old question?', status: 'ready' });
+      s.store.updateProject(project.id, { status });
+    }
+    s.engine.dispatcher.recover();
+    expect(s.store.getProject(s.project.id)!.status).toBe('plan_waiting');
+    expect(s.store.getTask(task.id)!.title).toBe('Which authentication provider?');
+    expect(s.store.listAgents(s.project.id).find((a) => a.role === 'planner')!.status).toBe('waiting');
+    const messages = s.store.listPlanMessages(s.project.id);
+    const notifications = s.store.listPlannerNotifications();
+    expect(messages).toHaveLength(2);
+    expect(notifications).toMatchObject([{ kind: 'question' }]);
+    s.engine.dispatcher.recover();
+    expect(s.store.listPlanMessages(s.project.id)).toEqual(messages);
+    expect(s.store.listPlannerNotifications()).toEqual(notifications);
+    for (const project of s.store.listProjects().filter((p) => p.id !== s.project.id)) {
+      expect(project.status).toBe(project.name);
+      expect(s.store.listPlanMessages(project.id)).toHaveLength(1);
+    }
+    s.setReply(() =>
+      JSON.stringify({ status: 'needs_input', message: 'What is the authentication budget?' }),
+    );
+    await s.send('Use Auth0.');
+    await s.finished();
+    expect(s.store.getProject(s.project.id)!.status).toBe('plan_waiting');
+    expect(s.store.listPlanMessages(s.project.id).at(-1)!.content).toBe('What is the authentication budget?');
+    expect(s.store.listPlannerNotifications()).toMatchObject([
+      { kind: 'question', message: 'What is the authentication budget?' },
+    ]);
+    expect(s.store.getTask(task.id)!.title).toBe('Which authentication provider?');
+  });
+
+  it('backfills older conversations with one first brief and preserves its history when the brief changes', () => {
+    const db = new Database(':memory:');
+    db.pragma('foreign_keys = ON');
+    for (const migration of migrations.slice(0, 2)) db.exec(migration);
+    db.pragma('user_version = 2');
+    db.prepare(
+      "INSERT INTO projects (id, name, brief, repo, settings, brief_updated_at, created_at, updated_at) VALUES ('old', 'Old project', 'Original brief', 'me/old', '{}', '2026-01-01', '2026-01-01', '2026-01-01')",
+    ).run();
+    db.prepare(
+      "INSERT INTO plan_messages (id, project_id, role, content, created_at) VALUES ('reply', 'old', 'assistant', 'An existing reply', '2026-01-02')",
+    ).run();
+    migrate(db);
+    const store = new Store(db);
+    expect(store.listPlanMessages('old')).toMatchObject([
+      { kind: 'brief', role: 'user', content: 'Original brief' },
+      { role: 'assistant', content: 'An existing reply' },
+    ]);
+    migrate(db);
+    expect(store.listPlanMessages('old')).toHaveLength(2);
+    store.updateProject('old', { brief: 'A revised brief' });
+    expect(store.listPlanMessages('old')[0]).toMatchObject({ kind: 'brief', content: 'Original brief' });
+    expect(store.listPlanMessages('old').at(-1)!.content).toBe('Project brief updated:\nA revised brief');
+    expect(store.getProject('old')!.brief).toBe('A revised brief');
+    db.close();
   });
 
   it('keeps the existing plan and conversation when a revision fails, and permits retry', async () => {
@@ -206,7 +430,9 @@ describe('planner conversation', () => {
       { method: 'PATCH' as const, url: s.url, payload: { brief: 'Changed brief' } },
     ])
       expect((await s.app.inject(request)).statusCode).toBe(409);
-    expect(s.store.listPlanMessages(s.project.id).filter((m) => m.role === 'user')).toHaveLength(1);
+    expect(s.store.listPlanMessages(s.project.id).filter((m) => m.role === 'user' && !m.kind)).toHaveLength(
+      1,
+    );
     finish(JSON.stringify({ message: 'Here is why I ordered the work this way.' }));
     await s.finished();
     expect(
@@ -274,7 +500,9 @@ describe('planner conversation', () => {
         })
       ).statusCode,
     ).toBe(404);
-    expect(s.store.listPlanMessages(s.project.id)).toEqual([]);
+    expect(s.store.listPlanMessages(s.project.id)).toMatchObject([
+      { kind: 'brief', content: s.project.brief },
+    ]);
     expect(s.store.getProject(s.project.id)!.status).toBe('draft');
   });
 
@@ -285,8 +513,17 @@ describe('planner conversation', () => {
     const project = first.createProject({ name: 'Stored', brief: 'b', repo: 'a/b' });
     ensureTeam(first, project);
     const task = first.createTask({ projectId: project.id, title: 'Keep this task' });
-    first.addPlanMessage(project.id, 'user', 'Please revise this.');
+    first.addPlanMessage(project.id, 'assistant', 'Which export format should be supported?');
+    first.addEvent({
+      projectId: project.id,
+      type: 'plan.question',
+      message: 'Which export format should be supported?',
+    });
+    first.updateProject(project.id, { status: 'plan_waiting' });
+    const questionId = first.listPlannerNotifications()[0]!.id;
+    first.addPlanMessage(project.id, 'user', 'Please support PDF.');
     first.updateProject(project.id, { status: 'planning' });
+    first.updateAgent(first.listAgents(project.id)[0]!.id, { status: 'working' });
     first.db.close();
     const reopened = new Store(openDatabase(file));
     const engine = createEngine(s.config, reopened, {
@@ -294,12 +531,25 @@ describe('planner conversation', () => {
       providers: () => new MockProvider(),
     });
     engine.dispatcher.recover();
-    expect(reopened.getProject(project.id)!.status).toBe('plan_review');
+    expect(reopened.getProject(project.id)!.status).toBe('plan_waiting');
+    expect(reopened.listAgents(project.id).find((a) => a.role === 'planner')!.status).toBe('waiting');
+    expect(reopened.listPlannerNotifications().find((n) => n.kind === 'question')!.id).toBe(questionId);
     expect(reopened.getTask(task.id)!.title).toBe('Keep this task');
     expect(reopened.listPlanMessages(project.id)).toMatchObject([
-      { role: 'user', content: 'Please revise this.' },
+      { role: 'user', kind: 'brief', content: project.brief },
+      { role: 'assistant', content: 'Which export format should be supported?' },
+      { role: 'user', content: 'Please support PDF.' },
     ]);
     expect(reopened.listEvents(project.id)[0]).toMatchObject({ type: 'plan.failed' });
+    const recoveredApp = await buildApp({ ...s, store: reopened, hooks: engine.hooks });
+    expect(
+      (await recoveredApp.inject({ method: 'POST', url: `/api/projects/${project.id}/plan` })).statusCode,
+    ).toBe(409);
+    expect(
+      (await recoveredApp.inject({ method: 'POST', url: `/api/projects/${project.id}/plan/approve` }))
+        .statusCode,
+    ).toBe(409);
+    await recoveredApp.close();
     await engine.planner.reply(project.id);
     expect(reopened.getProject(project.id)!.status).toBe('plan_review');
     reopened.deleteProject(project.id);

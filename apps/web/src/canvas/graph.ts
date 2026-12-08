@@ -122,12 +122,15 @@ export function buildGraph(detail: ProjectDetail, base: string): Graph {
   const inReview = live.filter((t) => t.status === 'review');
   const queued = live.filter((t) => t.status === 'ready');
   const drafts = tasks.filter((t) => t.status === 'draft');
+  const plannerWaiting = project.status === 'plan_waiting';
+  const plannerQuestion = recent((e) => e.type === 'plan.question', 1)[0];
+  const waitingCount = openDecisions.length + Number(plannerWaiting);
 
   /* ----- brief (trigger) ----- */
   const briefBadge: Badge | null =
     project.status === 'planning'
       ? { kind: 'spinner' }
-      : project.status === 'plan_review' || project.status === 'draft'
+      : project.status === 'plan_review' || project.status === 'draft' || plannerWaiting
         ? { kind: 'alert' }
         : { kind: 'check' };
   nodes.push({
@@ -144,6 +147,7 @@ export function buildGraph(detail: ProjectDetail, base: string): Graph {
   const briefStatus: Record<typeof project.status, string> = {
     draft: 'No plan yet',
     planning: 'Planner is writing the plan',
+    plan_waiting: 'The planner needs your answer before continuing',
     plan_review: `Plan waiting for your approval · ${plural(drafts.length, 'task')}`,
     active: 'Plan approved',
     done: 'Project done',
@@ -152,7 +156,8 @@ export function buildGraph(detail: ProjectDetail, base: string): Graph {
     kind: 'Trigger',
     name: 'Project brief',
     status: briefStatus[project.status],
-    tone: project.status === 'plan_review' || project.status === 'draft' ? 'attention' : 'idle',
+    tone:
+      project.status === 'plan_review' || project.status === 'draft' || plannerWaiting ? 'attention' : 'idle',
     now: project.brief,
     owns: 'The goal and the rules every agent follows.',
     recent: recent((e) => e.type.startsWith('project.') || e.type.startsWith('plan.')),
@@ -166,6 +171,7 @@ export function buildGraph(detail: ProjectDetail, base: string): Graph {
   const reviewer = agents.find((a) => a.role === 'reviewer');
 
   if (planner) {
+    const working = project.status === 'planning' || planner.status === 'working';
     nodes.push({
       id: planner.id,
       shape: 'agent',
@@ -173,24 +179,30 @@ export function buildGraph(detail: ProjectDetail, base: string): Graph {
       y: CY - 40,
       glyph: 'robot',
       title: 'Planner',
-      subtitle: `${planner.name} · ${planner.status === 'working' ? 'planning' : planner.status}`,
-      tone: planner.status === 'working' ? 'working' : 'idle',
-      badge:
-        planner.status === 'working'
-          ? { kind: 'spinner' }
-          : project.status === 'active'
+      subtitle: `${planner.name} · ${plannerWaiting ? 'needs your answer' : working ? 'planning' : project.status === 'plan_review' ? 'plan ready' : planner.status}`,
+      tone: plannerWaiting ? 'attention' : working ? 'working' : agentTone(planner),
+      badge: working
+        ? { kind: 'spinner' }
+        : plannerWaiting
+          ? { kind: 'alert' }
+          : project.status === 'active' || project.status === 'done' || project.status === 'plan_review'
             ? { kind: 'check' }
             : agentBadge(planner),
     });
     panels[planner.id] = {
       kind: 'Planner agent',
       name: planner.name,
-      status: agentStatus(planner),
-      tone: agentTone(planner),
-      now: planner.activity || 'Waiting. Plans the next tasks when the brief changes or you add work.',
+      status: plannerWaiting ? 'Waiting for your answer' : working ? 'Planning' : agentStatus(planner),
+      tone: plannerWaiting ? 'attention' : working ? 'working' : agentTone(planner),
+      now: plannerWaiting
+        ? plannerQuestion || 'Open the conversation to answer the planner.'
+        : planner.activity || 'Open the conversation to discuss the project and plan.',
       owns: 'Milestones, the task list and who works on what.',
       recent: recent((e) => e.agentId === planner.id),
-      action: { label: 'Open tasks', to: `${base}/tasks` },
+      action: {
+        label: plannerWaiting ? 'Answer planner' : 'Open conversation',
+        to: `${base}/canvas?planner=1`,
+      },
     };
     edges.push({
       id: 'brief-planner',
@@ -199,6 +211,16 @@ export function buildGraph(detail: ProjectDetail, base: string): Graph {
       variant: 'flow',
       description: 'From Project brief to Planner',
     });
+    if (plannerWaiting) {
+      edges.push({
+        id: 'planner-you',
+        source: planner.id,
+        target: 'you',
+        variant: 'attention',
+        label: 'answer needed',
+        description: 'The planner is waiting for your answer before continuing',
+      });
+    }
 
     const provider = project.settings.providers.developer;
     nodes.push({
@@ -519,22 +541,26 @@ export function buildGraph(detail: ProjectDetail, base: string): Graph {
     y: CY + 140,
     glyph: 'person',
     title: 'You',
-    subtitle: plural(openDecisions.length, 'decision'),
-    tone: openDecisions.length ? 'attention' : 'idle',
-    badge: openDecisions.length ? { kind: 'count', n: openDecisions.length, tone: 'attention' } : null,
+    subtitle: plural(waitingCount, 'decision'),
+    tone: waitingCount ? 'attention' : 'idle',
+    badge: waitingCount ? { kind: 'count', n: waitingCount, tone: 'attention' } : null,
   });
   const oldest = openDecisions.at(-1);
   panels.you = {
     kind: 'Human',
     name: 'You',
-    status: openDecisions.length ? `${plural(openDecisions.length, 'decision')} waiting` : 'Nothing waiting',
-    tone: openDecisions.length ? 'attention' : 'idle',
-    now: openDecisions.length
-      ? openDecisions.map((d) => `${d.from}: ${d.title}`).join(' · ')
-      : 'The agents will ask when your rules say a decision needs you.',
+    status: waitingCount ? `${plural(waitingCount, 'decision')} waiting` : 'Nothing waiting',
+    tone: waitingCount ? 'attention' : 'idle',
+    now: plannerWaiting
+      ? plannerQuestion || 'The planner needs your answer before finishing the plan.'
+      : openDecisions.length
+        ? openDecisions.map((d) => `${d.from}: ${d.title}`).join(' · ')
+        : 'The agents will ask when your rules say a decision needs you.',
     owns: 'Decisions, approvals, play-tests.',
     recent: oldest ? [`Oldest waiting: ${shortAge(oldest.createdAt)}`] : [],
-    action: { label: 'Open decisions', to: `${base}/decisions` },
+    action: plannerWaiting
+      ? { label: 'Answer planner', to: `${base}/canvas?planner=1` }
+      : { label: 'Open decisions', to: `${base}/decisions` },
   };
   edges.push({
     id: 'merge-you',

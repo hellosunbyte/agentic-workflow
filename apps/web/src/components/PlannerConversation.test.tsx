@@ -1,8 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defaultSettings, type AppEvent, type PlanMessage, type ProjectDetail } from '@control-room/shared';
-import { PlanBanner } from './PlanBanner';
 import { PlannerConversation } from './PlannerConversation';
 
 const now = '2026-12-07T12:00:00.000Z';
@@ -106,7 +105,7 @@ beforeEach(() => {
         const body = JSON.parse(String(init.body)) as { content: string };
         posts.push({ url, body });
         if (postError) return new Response(JSON.stringify({ error: postError }), { status: 409 });
-        history = [...history, message('m2', 'user', body.content)];
+        if (url.endsWith('/messages')) history = [...history, message('m2', 'user', body.content)];
         return new Response(JSON.stringify({ status: 'planning' }), { status: 202 });
       }
       if (getError) return new Response(JSON.stringify({ error: getError }), { status: 500 });
@@ -119,7 +118,7 @@ afterEach(() => vi.unstubAllGlobals());
 function banner(detail = projectDetail()) {
   const view = (value: ProjectDetail) => (
     <MemoryRouter>
-      <PlanBanner detail={value} base="/projects/p1" />
+      <PlannerConversation detail={value} />
     </MemoryRouter>
   );
   const rendered = render(view(detail));
@@ -136,10 +135,10 @@ async function openChat() {
 describe('Planner conversation', () => {
   it('opens persisted history beside plan actions and restores focus on close', async () => {
     banner();
-    const download = screen.getByRole('link', { name: 'Download plan .md' });
+    const dialog = await openChat();
+    const download = within(dialog).getByRole('link', { name: 'Download plan .md' });
     expect(download).toHaveAttribute('href', '/api/projects/p1/plan.md');
     expect(download).toHaveAttribute('download');
-    const dialog = await openChat();
     expect(within(dialog).getByRole('log', { name: 'Planning conversation' })).toBeInTheDocument();
     expect(within(dialog).getByRole('textbox', { name: 'Message to planner' })).toHaveFocus();
     fireEvent.keyDown(dialog, { key: 'Escape' });
@@ -211,7 +210,7 @@ describe('Planner conversation', () => {
     const dialog = await openChat();
     expect(dialog).toHaveFocus();
     expect(within(dialog).getByRole('textbox', { name: 'Message to planner' })).toBeDisabled();
-    expect(within(dialog).getByRole('status')).toHaveTextContent('Atlas is thinking…');
+    expect(within(dialog).getByText('Atlas is thinking…')).toBeInTheDocument();
     expect(within(dialog).getByRole('button', { name: 'Waiting for planner…' })).toBeDisabled();
   });
 
@@ -232,7 +231,7 @@ describe('Planner conversation', () => {
       'Provider unavailable Your existing draft is unchanged.',
     );
     expect(screen.getByRole('button', { name: 'Approve plan' })).toBeEnabled();
-    expect(screen.getAllByRole('link', { name: 'Download plan .md' })).toHaveLength(2);
+    expect(screen.getAllByRole('link', { name: 'Download plan .md' })).toHaveLength(1);
   });
 
   it('keeps approved conversations readable with a plan download and no message form', async () => {
@@ -252,5 +251,88 @@ describe('Planner conversation', () => {
       'href',
       '/api/projects/p1/plan.md',
     );
+  });
+
+  it('shows the brief and a question, then sends your answer before allowing approval', async () => {
+    const detail = projectDetail('plan_waiting');
+    history = [
+      { ...message('brief', 'user', detail.project.brief), kind: 'brief' },
+      message('question', 'assistant', 'Should weather alerts use email or push notifications?'),
+    ];
+    const view = banner(detail);
+    const dialog = await openChat();
+    expect(within(dialog).getByText('Project brief')).toBeInTheDocument();
+    expect(within(dialog).getByText('Atlas needs your answer')).toBeInTheDocument();
+    expect(within(dialog).queryByRole('button', { name: 'Approve plan' })).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole('button', { name: 'Regenerate' })).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole('button', { name: 'Generate plan' })).not.toBeInTheDocument();
+    fireEvent.change(within(dialog).getByRole('textbox', { name: 'Message to planner' }), {
+      target: { value: 'Use email notifications' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Send answer' }));
+    await within(dialog).findByText('Use email notifications');
+    expect(posts).toEqual([
+      { url: '/api/projects/p1/plan/messages', body: { content: 'Use email notifications' } },
+    ]);
+    expect(within(dialog).getByRole('textbox', { name: 'Message to planner' })).toBeDisabled();
+    history = [...history, message('ready', 'assistant', 'The plan is ready with email alerts.')];
+    view.update({
+      ...detail,
+      project: { ...detail.project, status: 'plan_review' },
+      events: [event(4, 'plan.ready')],
+    });
+    await within(dialog).findByText('The plan is ready with email alerts.');
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Approve plan' })).toBeEnabled());
+  });
+
+  it('opens from a planner URL without rendering another trigger and preserves other parameters on close', async () => {
+    function Location() {
+      return <output aria-label="Current location">{useLocation().search}</output>;
+    }
+    render(
+      <MemoryRouter initialEntries={['/projects/p1/canvas?filter=planned&planner=1']}>
+        <PlannerConversation detail={projectDetail()} showTrigger={false} />
+        <Location />
+      </MemoryRouter>,
+    );
+    const dialog = screen.getByRole('dialog');
+    await within(dialog).findByText(history[0]!.content);
+    expect(screen.queryByRole('button', { name: 'Chat with planner' })).not.toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close planner chat' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByRole('status', { name: 'Current location' })).toHaveTextContent('?filter=planned');
+  });
+
+  it('generates the initial plan and refreshes project state through its callback', async () => {
+    const reloadProject = vi.fn(async () => {});
+    render(
+      <MemoryRouter initialEntries={['/projects/p1/canvas?planner=1']}>
+        <PlannerConversation
+          detail={projectDetail('draft')}
+          showTrigger={false}
+          onProjectChange={reloadProject}
+        />
+      </MemoryRouter>,
+    );
+    const dialog = screen.getByRole('dialog');
+    await within(dialog).findByText(history[0]!.content);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Generate plan' }));
+    await waitFor(() => expect(reloadProject).toHaveBeenCalledTimes(1));
+    expect(posts).toEqual([{ url: '/api/projects/p1/plan', body: {} }]);
+    expect(within(dialog).getByRole('button', { name: 'Generate plan' })).toBeDisabled();
+  });
+
+  it('approves only the ready plan and refreshes project state', async () => {
+    const reloadProject = vi.fn(async () => {});
+    render(
+      <MemoryRouter initialEntries={['/projects/p1/canvas?planner=1']}>
+        <PlannerConversation detail={projectDetail()} showTrigger={false} onProjectChange={reloadProject} />
+      </MemoryRouter>,
+    );
+    const dialog = screen.getByRole('dialog');
+    await within(dialog).findByText(history[0]!.content);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Approve plan' }));
+    await waitFor(() => expect(reloadProject).toHaveBeenCalledTimes(1));
+    expect(posts).toEqual([{ url: '/api/projects/p1/plan/approve', body: {} }]);
   });
 });
