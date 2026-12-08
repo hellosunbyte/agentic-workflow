@@ -103,9 +103,9 @@ export function SettingsPage() {
             Agents
           </h2>
           <p className="muted" style={{ margin: 0 }}>
-            v1 runs on your Claude or Codex subscription: sign in once on this machine with{' '}
-            <code>claude</code> or <code>codex login</code>. Pick the provider per role in each project’s
-            settings.
+            Agents use your Claude, Codex or Gemini login: sign in once on this machine with{' '}
+            <code>claude</code>, <code>codex login</code> or <code>agy</code> (Gemini). Pick the provider per
+            role in each project’s settings.
             {data?.providerOverride && (
               <>
                 {' '}

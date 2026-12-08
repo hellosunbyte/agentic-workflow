@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router';
 import type { AgentRole, ProjectSettings, ProviderId } from '@control-room/shared';
 import { useProject } from '../layouts/ProjectLayout';
 import { api } from '../lib/api';
+import { ModelSelect } from '../components/ModelSelect';
 
 const ROLES: { role: AgentRole; label: string }[] = [
   { role: 'planner', label: 'Planner' },
@@ -161,7 +162,7 @@ export function ProjectSettingsPage() {
             {ROLES.map(({ role, label }) => (
               <div key={role} className="field">
                 <span id={`prov-${role}`}>{label}</span>
-                <div className="row-inline">
+                <div className="provider-choice">
                   <select
                     className="select"
                     aria-labelledby={`prov-${role}`}
@@ -171,26 +172,32 @@ export function ProjectSettingsPage() {
                         ...s,
                         providers: {
                           ...s.providers,
-                          [role]: { ...s.providers[role], provider: e.target.value as ProviderId },
+                          [role]: { provider: e.target.value as ProviderId, model: '' },
                         },
                       })
                     }
                   >
                     <option value="claude">Claude</option>
                     <option value="codex">Codex</option>
+                    <option value="gemini">Gemini</option>
                     <option value="mock">Mock</option>
                   </select>
-                  <input
-                    className="input"
-                    aria-label={`${label} model`}
-                    placeholder="Default model"
+                  <ModelSelect
+                    key={s.providers[role].provider}
+                    provider={s.providers[role].provider}
+                    label={`${label} model`}
                     value={s.providers[role].model ?? ''}
-                    onChange={(e) =>
+                    effort={s.providers[role].effort}
+                    onChange={(model, effort) =>
                       setS({
                         ...s,
                         providers: {
                           ...s.providers,
-                          [role]: { ...s.providers[role], model: e.target.value },
+                          [role]: {
+                            provider: s.providers[role].provider,
+                            model,
+                            ...(effort ? { effort } : {}),
+                          },
                         },
                       })
                     }
@@ -199,6 +206,9 @@ export function ProjectSettingsPage() {
               </div>
             ))}
           </div>
+          <p className="hint faint small">
+            Model availability depends on your account. Choose Custom model for a model not listed.
+          </p>
         </section>
 
         <section className="card stack" aria-labelledby="ps-qa">

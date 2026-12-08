@@ -54,6 +54,90 @@ describe('API', () => {
     expect(res.json().error).toMatch(/name/);
   });
 
+  it('creates and updates project roles with Gemini and preserves the model choice', async () => {
+    const { app } = await setup();
+    const choice = { provider: 'gemini', model: 'gemini-custom-model' };
+    const created = await app.inject({
+      method: 'POST',
+      url: '/api/projects',
+      payload: {
+        name: 'Gemini project',
+        brief: 'Build it',
+        repo: 'me/gemini',
+        generatePlan: false,
+        settings: { providers: { planner: choice, developer: choice, qa: choice, reviewer: choice } },
+      },
+    });
+    expect(created.statusCode).toBe(201);
+    const project = created.json();
+    expect(Object.values(project.settings.providers)).toEqual([choice, choice, choice, choice]);
+    const patched = await app.inject({
+      method: 'PATCH',
+      url: `/api/projects/${project.id}`,
+      payload: { settings: { providers: { reviewer: { provider: 'gemini', model: '' } } } },
+    });
+    expect(patched.statusCode).toBe(200);
+    const detail = (await app.inject(`/api/projects/${project.id}`)).json();
+    expect(detail.project.settings.providers.developer).toEqual(choice);
+    expect(detail.project.settings.providers.reviewer).toEqual({ provider: 'gemini', model: '' });
+  });
+
+  it('persists thinking effort and normalizes older Gemini selections', async () => {
+    const { app } = await setup();
+    const created = await app.inject({
+      method: 'POST',
+      url: '/api/projects',
+      payload: {
+        name: 'Models',
+        brief: 'Build it',
+        repo: 'me/models',
+        generatePlan: false,
+        settings: {
+          providers: {
+            planner: { provider: 'claude', model: 'opus', effort: 'max' },
+            developer: { provider: 'codex', model: 'gpt-6.2-sol', effort: 'xhigh' },
+            qa: { provider: 'gemini', model: 'gemini-4-hydrogen-high' },
+          },
+        },
+      },
+    });
+    expect(created.statusCode).toBe(201);
+    const id = created.json().id;
+    const settings = (await app.inject(`/api/projects/${id}`)).json().project.settings;
+    expect(settings.providers.planner.effort).toBe('max');
+    expect(settings.providers.developer.effort).toBe('xhigh');
+    expect(settings.providers.qa).toEqual({ provider: 'gemini', model: 'gemini-4-hydrogen', effort: 'high' });
+    const patched = await app.inject({
+      method: 'PATCH',
+      url: `/api/projects/${id}`,
+      payload: {
+        settings: { providers: { qa: { provider: 'gemini', model: 'gemini-4-argon', effort: 'medium' } } },
+      },
+    });
+    expect(patched.statusCode).toBe(200);
+    expect(patched.json().settings.providers.qa.effort).toBe('medium');
+  });
+
+  it.each([
+    { provider: 'gemini', model: 'gemini-4-argon', effort: 'low' },
+    { provider: 'gemini', model: 'gemini-pro-orchestrator', effort: 'high' },
+    { provider: 'claude', model: 'opus', effort: 'unknown' },
+  ])('rejects unsupported thinking effort: %j', async (choice) => {
+    const { app } = await setup();
+    const result = await app.inject({
+      method: 'POST',
+      url: '/api/projects',
+      payload: {
+        name: 'Models',
+        brief: 'Build it',
+        repo: 'me/models',
+        generatePlan: false,
+        settings: { providers: { planner: choice } },
+      },
+    });
+    expect(result.statusCode).toBe(400);
+  });
+
   it('answers a decision once and calls the engine hook', async () => {
     const { app, ctx } = await setup();
     const p = ctx.store.createProject({ name: 'X', brief: 'b', repo: 'a/b' });
