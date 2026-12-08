@@ -14,38 +14,35 @@ beforeEach(async () => {
   dir = await mkdtemp(path.join(os.tmpdir(), 'gemini-test-'));
   const bin = path.join(dir, 'bin');
   await mkdir(bin);
-  const executable = path.join(bin, 'gemini');
+  const executable = path.join(bin, 'agy');
   await writeFile(
     executable,
     `#!/usr/bin/env node
 const fs = require('node:fs');
-let prompt = '';
-process.stdin.setEncoding('utf8');
-process.stdin.on('data', chunk => prompt += chunk);
+process.stdin.resume();
 process.stdin.on('end', () => {
-  const settingsPath = process.env.GEMINI_CLI_SYSTEM_SETTINGS_PATH;
-  fs.writeFileSync('settings-path', settingsPath);
+  const args = process.argv.slice(2);
+  fs.writeFileSync('started', 'yes');
   if (process.env.GEMINI_TEST_MODE === 'hang') {
     setInterval(() => {}, 1000);
     return;
   }
   if (process.env.GEMINI_TEST_MODE === 'exit') {
-    console.error('Please sign in to Gemini');
-    process.exit(42);
+    console.error('Please sign in with agy');
+    process.exit(1);
   }
   if (process.env.GEMINI_TEST_OUTPUT !== undefined) {
     console.log(process.env.GEMINI_TEST_OUTPUT);
+    process.exitCode = Number(process.env.GEMINI_TEST_EXIT_CODE || 0);
     return;
   }
   console.log(JSON.stringify({
+    status: 'SUCCESS',
     response: JSON.stringify({
-      args: process.argv.slice(2), cwd: process.cwd(), prompt,
-      settings: JSON.parse(fs.readFileSync(settingsPath, 'utf8')),
+      args, cwd: process.cwd(),
+      settings: JSON.parse(args[args.indexOf('--settings') + 1]),
     }),
-    stats: { models: {
-      pro: { tokens: { prompt: 1000, candidates: 200, thoughts: 50 } },
-      flash: { tokens: { prompt: 500, candidates: 100 } },
-    } },
+    usage: { input_tokens: 1500, output_tokens: 350, thinking_tokens: 50, total_tokens: 1850 },
   }));
 });
 `,
@@ -66,13 +63,8 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-async function expectSettingsCleaned() {
-  const settingsPath = await readFile(path.join(dir, 'settings-path'), 'utf8');
-  await expect(readFile(settingsPath)).rejects.toMatchObject({ code: 'ENOENT' });
-}
-
 describe('Gemini provider', () => {
-  it('runs in the worktree, passes literal prompts on stdin, selects a model and accounts for usage', async () => {
+  it('runs agy in the worktree with a literal prompt and model, accounting for usage without counting thinking twice', async () => {
     const onProgress = vi.fn();
     const result = await new GeminiProvider({ inPerMTok: 2, outPerMTok: 10 }).run({
       ...request,
@@ -81,40 +73,40 @@ describe('Gemini provider', () => {
     });
     const invocation = JSON.parse(result.text);
     expect(invocation.cwd).toBe(await realpath(dir));
-    expect(invocation.prompt).toBe(`${request.systemPrompt}\n\n---\n\n${request.prompt}`);
-    expect(invocation.args).toEqual([
+    expect(invocation.args.slice(0, 5)).toEqual([
       '--prompt',
-      'Follow the role instructions and task provided on stdin.',
+      `${request.systemPrompt}\n\n---\n\n${request.prompt}`,
       '--output-format',
       'json',
-      '--approval-mode',
-      'yolo',
-      '--model',
-      'gemini-custom-model',
+      '--disable-slash-commands',
     ]);
-    expect(invocation.settings.context.fileName).toContain('AGENTS.md');
+    expect(invocation.args).toContain('--dangerously-skip-permissions');
+    expect(invocation.args.slice(-2)).toEqual(['--model', 'gemini-custom-model']);
+    expect(invocation.settings).toEqual({
+      agentMode: 'accept-edits',
+      artifactReviewPolicy: 'always-proceed',
+    });
     expect(result).toMatchObject({ inputTokens: 1500, outputTokens: 350, costEstimated: true });
     expect(result.costUsd).toBeCloseTo(0.0065);
     expect(onProgress).toHaveBeenCalledWith(result.text.slice(0, 200));
-    await expectSettingsCleaned();
   });
 
-  it('restricts read-only roles to reading and searching, without hooks or external tools', async () => {
+  it('overrides saved Auto/Turbo settings and denies writes, commands, MCP and browser actions for read-only roles', async () => {
     const result = await new GeminiProvider().run({ ...request, role: 'reviewer', access: 'read-only' });
     const invocation = JSON.parse(result.text);
-    expect(invocation.args).toContain('default');
+    expect(invocation.args).not.toContain('--dangerously-skip-permissions');
+    expect(invocation.args).not.toContain('--approval-mode');
     expect(invocation.args).not.toContain('--model');
     expect(invocation.settings).toMatchObject({
-      tools: { core: ['read_file', 'read_many_files', 'list_directory', 'glob', 'grep_search'] },
-      admin: { mcp: { enabled: false }, extensions: { enabled: false } },
-      hooksConfig: { enabled: false },
+      agentMode: '',
+      toolPermission: 'request-review',
+      permissions: { allow: [], deny: ['write_file(*)', 'command(*)', 'mcp(*)', 'execute_url(*)'] },
     });
     expect(result.costUsd).toBe(0);
-    await expectSettingsCleaned();
   });
 
   it('supports output without usage statistics', async () => {
-    vi.stubEnv('GEMINI_TEST_OUTPUT', JSON.stringify({ response: 'Done' }));
+    vi.stubEnv('GEMINI_TEST_OUTPUT', JSON.stringify({ status: 'SUCCESS', response: 'Done' }));
     expect(await new GeminiProvider().run(request)).toEqual({
       text: 'Done',
       inputTokens: 0,
@@ -126,37 +118,55 @@ describe('Gemini provider', () => {
 
   it.each([
     ['not JSON', /invalid JSON/],
-    [JSON.stringify({ response: 123 }), /invalid JSON/],
-    [JSON.stringify({ response: ' ' }), /without a result/],
-    [JSON.stringify({ error: { message: 'Quota exceeded' } }), /Quota exceeded/],
+    [JSON.stringify({ status: 'SUCCESS', response: 123 }), /invalid JSON/],
+    [JSON.stringify({ status: 'SUCCESS', response: ' ' }), /without a result/],
+    [JSON.stringify({ status: 'ERROR', error: 'Quota exceeded' }), /Quota exceeded/],
+    [JSON.stringify({ status: 'SUCCESS', response: 'Done', usage: { input_tokens: -1 } }), /invalid JSON/],
   ])('rejects unsuccessful output: %s', async (output, error) => {
     vi.stubEnv('GEMINI_TEST_OUTPUT', output);
     await expect(new GeminiProvider().run(request)).rejects.toThrow(error);
-    await expectSettingsCleaned();
   });
 
-  it('reports CLI failures and cleans up settings', async () => {
+  it.each(['ERROR', 'CANCELED', 'INTERRUPTED', 'INVALID', 'WAITING', 'RUNNING'])(
+    'rejects %s status even with a response and a zero exit code',
+    async (status) => {
+      vi.stubEnv('GEMINI_TEST_OUTPUT', JSON.stringify({ status, response: 'Partial response' }));
+      await expect(new GeminiProvider().run(request)).rejects.toThrow(status);
+    },
+  );
+
+  it('reports structured errors from agy when it exits nonzero', async () => {
+    vi.stubEnv('GEMINI_TEST_OUTPUT', JSON.stringify({ status: 'ERROR', error: 'Unknown model' }));
+    vi.stubEnv('GEMINI_TEST_EXIT_CODE', '1');
+    await expect(new GeminiProvider().run(request)).rejects.toThrow(/Unknown model/);
+  });
+
+  it('rejects a nonzero process exit even with a successful response envelope', async () => {
+    vi.stubEnv('GEMINI_TEST_OUTPUT', JSON.stringify({ status: 'SUCCESS', response: 'Done' }));
+    vi.stubEnv('GEMINI_TEST_EXIT_CODE', '1');
+    await expect(new GeminiProvider().run(request)).rejects.toThrow(/failed/);
+  });
+
+  it('reports CLI failures', async () => {
     vi.stubEnv('GEMINI_TEST_MODE', 'exit');
-    await expect(new GeminiProvider().run(request)).rejects.toThrow(/Please sign in to Gemini/);
-    await expectSettingsCleaned();
+    await expect(new GeminiProvider().run(request)).rejects.toThrow(/Please sign in with agy/);
   });
 
   it('explains how to install a missing CLI', async () => {
     vi.stubEnv('PATH', path.join(dir, 'missing-bin'));
-    await expect(new GeminiProvider().run(request)).rejects.toThrow(/Install @google\/gemini-cli/);
+    await expect(new GeminiProvider().run(request)).rejects.toThrow(
+      /Antigravity CLI \(agy\) is not installed/,
+    );
   });
 
-  it('cancels a running CLI process and cleans up settings', async () => {
+  it('cancels a running CLI process', async () => {
     vi.stubEnv('GEMINI_TEST_MODE', 'hang');
     const controller = new AbortController();
     const run = new GeminiProvider().run({ ...request, signal: controller.signal });
     const rejected = expect(run).rejects.toMatchObject({ name: 'AbortError' });
-    await vi.waitFor(async () =>
-      expect(await readFile(path.join(dir, 'settings-path'), 'utf8')).toBeTruthy(),
-    );
+    await vi.waitFor(async () => expect(await readFile(path.join(dir, 'started'), 'utf8')).toBeTruthy());
     controller.abort();
     await rejected;
-    await expectSettingsCleaned();
   });
 
   it('does not start an already cancelled run', async () => {
@@ -165,7 +175,7 @@ describe('Gemini provider', () => {
         name: 'AbortError',
       },
     );
-    await expect(readFile(path.join(dir, 'settings-path'))).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(readFile(path.join(dir, 'started'))).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
   it('registers and caches Gemini, and accepts the global override', () => {

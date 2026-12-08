@@ -104,8 +104,8 @@ export function SettingsPage() {
           </h2>
           <p className="muted" style={{ margin: 0 }}>
             Agents use your Claude, Codex or Gemini login: sign in once on this machine with{' '}
-            <code>claude</code>, <code>codex login</code> or <code>gemini</code>. Pick the provider per role
-            in each project’s settings.
+            <code>claude</code>, <code>codex login</code> or <code>agy</code> (Gemini). Pick the provider per
+            role in each project’s settings.
             {data?.providerOverride && (
               <>
                 {' '}

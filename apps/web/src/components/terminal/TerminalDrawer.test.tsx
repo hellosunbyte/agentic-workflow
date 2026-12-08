@@ -111,7 +111,7 @@ describe('Terminal drawer', () => {
   it.each([
     ['Claude', 'claude'],
     ['Codex', 'codex login'],
-    ['Gemini', 'gemini'],
+    ['Gemini', 'agy'],
   ])('types the %s sign-in command into a new tab once the shell is ready', async (provider, command) => {
     const user = userEvent.setup();
     renderLayout();

@@ -14,8 +14,9 @@ instead ([local folder mode](#local-folder-mode)).
 
 - Node.js 22+ and npm 10+
 - git
-- For real agents: a Claude Code login, Codex CLI login, or Gemini CLI Google sign-in on the
-  machine that runs the server. Install Gemini CLI with `npm install -g @google/gemini-cli`.
+- For real agents: a Claude Code login, Codex CLI login, or Antigravity CLI (`agy` 1.5.7+) sign-in on
+  the machine that runs the server. [Install Antigravity CLI](https://antigravity.google/download)
+  and put `agy` on PATH; it appears as **Gemini** in the app.
   See [docs/agents.md](docs/agents.md).
 - For GitHub repositories: a GitHub personal access token. Local folders need none.
 
@@ -39,7 +40,7 @@ work, create a new project: any `owner/name` works in fake mode. End a sentence 
 ## Use it for real
 
 1. Sign in to the model providers once on this machine: run `claude` and `/login`, `codex login`,
-   or `gemini` and choose **Sign in with Google**
+   or `agy` and complete its sign-in flow
    (in any terminal on the server machine, or in the app's built-in [terminal](#terminal)).
 2. Create a fine-grained GitHub token for your repositories (Contents, Issues and Pull requests:
    read/write; Checks and Metadata: read). Put it in `.env` as `GITHUB_TOKEN` with `GITHUB_MODE=live`.
@@ -120,8 +121,8 @@ Signing in to the agent providers from the browser:
 - **Sign in to Claude** opens a tab and runs `claude`. Finish its first-run questions, type `/login`
   and follow the link it prints.
 - **Sign in to Codex** opens a tab and runs `codex login`.
-- **Sign in to Gemini** opens a tab and runs `gemini`. Choose **Sign in with Google** and follow
-  the browser authentication flow. Install Gemini CLI on the server first (see Requirements).
+- **Sign in to Gemini** opens a tab and runs Antigravity CLI (`agy`). Follow its sign-in flow.
+  Install Antigravity CLI on the server first (see Requirements).
 
 Provider logins are stored on the server machine, which is where agents run.
 

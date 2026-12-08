@@ -240,8 +240,8 @@ export function TerminalDrawer({ open, onOpenChange, onDockedHeight }: TerminalD
             className="term-btn"
             disabled={!enabled}
             aria-label="Sign in to Gemini"
-            title="Opens Gemini CLI in a new tab; choose Sign in with Google"
-            onClick={() => signIn('Gemini sign-in', 'gemini')}
+            title="Opens Antigravity (agy) in a new tab to sign in to Gemini"
+            onClick={() => signIn('Gemini sign-in', 'agy')}
           >
             <span className="term-long">Sign in to </span>
             Gemini
