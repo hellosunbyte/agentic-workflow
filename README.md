@@ -14,8 +14,10 @@ instead ([local folder mode](#local-folder-mode)).
 
 - Node.js 22+ and npm 10+
 - git
-- For real agents: a Claude subscription (Claude Code login) and/or a ChatGPT plan with Codex
-  (Codex CLI login) on the machine that runs the server. See [docs/agents.md](docs/agents.md).
+- For real agents: a Claude Code login, Codex CLI login, or Antigravity CLI (`agy` 1.5.7+) sign-in on
+  the machine that runs the server. [Install Antigravity CLI](https://antigravity.google/download)
+  and put `agy` on PATH; it appears as **Gemini** in the app.
+  See [docs/agents.md](docs/agents.md).
 - For GitHub repositories: a GitHub personal access token. Local folders need none.
 
 ## Try it without any account
@@ -37,7 +39,8 @@ work, create a new project: any `owner/name` works in fake mode. End a sentence 
 
 ## Use it for real
 
-1. Sign in to the model providers once on this machine: run `claude` and `/login`, and/or `codex login`
+1. Sign in to the model providers once on this machine: run `claude` and `/login`, `codex login`,
+   or `agy` and complete its sign-in flow
    (in any terminal on the server machine, or in the app's built-in [terminal](#terminal)).
 2. Create a fine-grained GitHub token for your repositories (Contents, Issues and Pull requests:
    read/write; Checks and Metadata: read). Put it in `.env` as `GITHUB_TOKEN` with `GITHUB_MODE=live`.
@@ -134,7 +137,7 @@ dependencies as a Markdown file. The download reflects the latest saved edits.
 | Tasks       | Every task by milestone and status, its timeline, issue and PR; add or cancel tasks      |
 | Decisions   | Questions and held PRs, with options, a recommendation and a note for the agent          |
 | Settings    | GitHub status, providers, Telegram; per project: team, budget, tests, merge rules        |
-| Terminal    | A shell on the server machine; sign in to Claude or Codex from the browser               |
+| Terminal    | A shell on the server machine; sign in to Claude, Codex or Gemini from the browser       |
 
 ## Terminal
 
@@ -148,8 +151,10 @@ Signing in to the agent providers from the browser:
 - **Sign in to Claude** opens a tab and runs `claude`. Finish its first-run questions, type `/login`
   and follow the link it prints.
 - **Sign in to Codex** opens a tab and runs `codex login`.
+- **Sign in to Gemini** opens a tab and runs Antigravity CLI (`agy`). Follow its sign-in flow.
+  Install Antigravity CLI on the server first (see Requirements).
 
-Both logins are stored on the server machine, which is where agents run.
+Provider logins are stored on the server machine, which is where agents run.
 
 Security model. The terminal is a shell over the web, and Control Room has no login, so:
 

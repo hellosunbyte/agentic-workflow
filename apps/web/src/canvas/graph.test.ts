@@ -143,6 +143,17 @@ describe('buildGraph', () => {
     expect(graph.panels.you!.action?.to).toBe('/projects/p/canvas?planner=1');
   });
 
+  it('labels the Gemini model and honors a custom model name', () => {
+    const data = detail();
+    data.project.settings.providers.developer = { provider: 'gemini' };
+    expect(buildGraph(data, '/projects/p').nodes.find((node) => node.id === 'model')?.subtitle).toBe(
+      'Gemini',
+    );
+    data.project.settings.providers.developer.model = 'gemini-custom-model';
+    expect(buildGraph(data, '/projects/p').nodes.find((node) => node.id === 'model')?.subtitle).toBe(
+      'gemini-custom-model',
+    );
+  });
   it('lays out the pipeline with one node per developer', () => {
     const g = buildGraph(detail(), '/projects/p');
     const ids = g.nodes.map((n) => n.id);

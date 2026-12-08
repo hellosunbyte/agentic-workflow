@@ -8,13 +8,15 @@
 
 export type AgentRole = 'planner' | 'developer' | 'qa' | 'reviewer';
 
-/** Model providers. v1 ships Claude and Codex (subscription login via their SDKs) plus a mock. */
-export type ProviderId = 'claude' | 'codex' | 'mock';
+/** Model providers using the server machine's login, plus a mock for demos and tests. */
+export type ProviderId = 'claude' | 'codex' | 'gemini' | 'mock';
+export type ThinkingEffort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
 export interface ProviderChoice {
   provider: ProviderId;
-  /** Model name passed to the provider SDK; empty = the provider's default. */
+  /** Model name passed to the provider; empty = the provider's default. */
   model?: string;
+  effort?: ThinkingEffort;
 }
 
 export type ProjectStatus = 'draft' | 'planning' | 'plan_waiting' | 'plan_review' | 'active' | 'done';

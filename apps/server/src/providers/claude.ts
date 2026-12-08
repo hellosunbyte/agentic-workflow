@@ -17,6 +17,7 @@ export class ClaudeProvider implements AgentProvider {
     const options: Options = {
       cwd: req.cwd,
       model: req.model || undefined,
+      effort: req.effort,
       abortController,
       systemPrompt: { type: 'preset', preset: 'claude_code', append: req.systemPrompt },
       // Load the repo's CLAUDE.md / AGENTS.md conventions, nothing from the host user.

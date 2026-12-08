@@ -2,6 +2,9 @@ import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import {
   isLocalRepo,
+  THINKING_EFFORTS,
+  normalizeModelChoice,
+  supportsModelEffort,
   startOfWeek,
   type ProjectDetail,
   type ProjectSummary,
@@ -15,10 +18,16 @@ import { checkLocalRepo, listDirs, LocalRepoError, prepareLocalRepo } from '../s
 import { planFilename, planMarkdown } from '../services/plan-markdown';
 import { planQuestions } from '../services/plan-questions';
 
-const providerChoice = z.object({
-  provider: z.enum(['claude', 'codex', 'mock']),
-  model: z.string().max(200).optional(),
-});
+const providerChoice = z
+  .object({
+    provider: z.enum(['claude', 'codex', 'gemini', 'mock']),
+    model: z.string().max(200).optional(),
+    effort: z.enum(THINKING_EFFORTS).optional(),
+  })
+  .transform(normalizeModelChoice)
+  .refine(supportsModelEffort, {
+    message: 'This model does not support the selected thinking effort',
+  });
 
 const settingsPatch = z
   .object({

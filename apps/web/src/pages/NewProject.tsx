@@ -5,10 +5,12 @@ import {
   type ProjectSettingsPatch,
   type ProjectSummary,
   type ProviderId,
+  type ThinkingEffort,
 } from '@control-room/shared';
 import { AttachIcon, CloseIcon } from '../components/icons';
 import { emptyRepoChoice, RepoPicker, repoChoiceError, type RepoChoice } from '../components/RepoPicker';
 import { TopBar } from '../components/TopBar';
+import { ModelSelect } from '../components/ModelSelect';
 import { api } from '../lib/api';
 
 const TEMPLATES: { label: string; brief: string }[] = [
@@ -44,6 +46,8 @@ export function NewProjectPage() {
   const [askEvery, setAskEvery] = useState(false);
   const [budget, setBudget] = useState('120');
   const [provider, setProvider] = useState<ProviderId>('claude');
+  const [model, setModel] = useState('');
+  const [effort, setEffort] = useState<ThinkingEffort>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
 
@@ -80,10 +84,10 @@ export function NewProjectPage() {
         holdOnInterfaceChange: askDeps,
       },
       providers: {
-        planner: { provider },
-        developer: { provider },
-        qa: { provider },
-        reviewer: { provider },
+        planner: { provider, model, ...(effort ? { effort } : {}) },
+        developer: { provider, model, ...(effort ? { effort } : {}) },
+        qa: { provider, model, ...(effort ? { effort } : {}) },
+        reviewer: { provider, model, ...(effort ? { effort } : {}) },
       },
     };
     setBusy(true);
@@ -194,18 +198,39 @@ export function NewProjectPage() {
                     onChange={(e) => setBudget(e.target.value.replace(/[^0-9.]/g, ''))}
                   />
                 </label>
-                <label className="field">
-                  Agents run on
-                  <select
-                    className="select"
-                    value={provider}
-                    onChange={(e) => setProvider(e.target.value as ProviderId)}
-                  >
-                    <option value="claude">Claude (subscription login)</option>
-                    <option value="codex">Codex (subscription login)</option>
-                    <option value="mock">Mock agents (demo)</option>
-                  </select>
-                </label>
+                <div className="provider-choice">
+                  <label className="field">
+                    Agents run on
+                    <select
+                      className="select"
+                      value={provider}
+                      onChange={(e) => {
+                        setProvider(e.target.value as ProviderId);
+                        setModel('');
+                        setEffort(undefined);
+                      }}
+                    >
+                      <option value="claude">Claude (subscription login)</option>
+                      <option value="codex">Codex (subscription login)</option>
+                      <option value="gemini">Gemini (Google sign-in)</option>
+                      <option value="mock">Mock agents (demo)</option>
+                    </select>
+                  </label>
+                  <div className="field">
+                    <span>Model</span>
+                    <ModelSelect
+                      key={provider}
+                      provider={provider}
+                      value={model}
+                      effort={effort}
+                      onChange={(nextModel, nextEffort) => {
+                        setModel(nextModel);
+                        setEffort(nextEffort);
+                      }}
+                      label="Model"
+                    />
+                  </div>
+                </div>
                 <label className="field">
                   Project name
                   <input
@@ -225,7 +250,8 @@ export function NewProjectPage() {
                 </label>
               </div>
               <span className="faint" style={{ fontSize: 12 }}>
-                More settings (team size, test command, merge rules) are in project settings.
+                Model availability depends on your account. Set different models per role, team size, tests
+                and merge rules in project settings.
               </span>
             </div>
           </details>

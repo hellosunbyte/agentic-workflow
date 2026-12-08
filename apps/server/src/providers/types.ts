@@ -1,4 +1,4 @@
-import type { AgentRole, ProviderId } from '@control-room/shared';
+import type { AgentRole, ProviderId, ThinkingEffort } from '@control-room/shared';
 
 export interface AgentRunRequest {
   role: AgentRole;
@@ -8,6 +8,7 @@ export interface AgentRunRequest {
   /** Working directory (a git worktree or the project clone). */
   cwd: string;
   model?: string;
+  effort?: ThinkingEffort;
   /** `read-only` agents may read and search; `write` agents may edit files and run commands in cwd. */
   access: 'read-only' | 'write';
   signal?: AbortSignal;
@@ -28,8 +29,8 @@ export interface AgentRunResult {
 }
 
 /**
- * A model backend. v1 ships Claude (Agent SDK) and Codex (Codex SDK), both using the
- * logged-in subscription of the machine running the server, plus a mock for demos and tests.
+ * A model backend. Claude (Agent SDK), Codex (Codex SDK) and Gemini (Antigravity CLI) use the
+ * login on the machine running the server, plus a mock for demos and tests.
  * Adding a provider = implementing this interface and registering it in providers/index.ts.
  */
 export interface AgentProvider {

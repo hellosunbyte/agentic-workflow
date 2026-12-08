@@ -232,7 +232,7 @@ export function buildGraph(detail: ProjectDetail, base: string): Graph {
       title: 'Model',
       subtitle:
         provider.model ||
-        (provider.provider === 'claude' ? 'Claude' : provider.provider === 'codex' ? 'Codex' : 'Mock'),
+        { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', mock: 'Mock' }[provider.provider],
       caption: 'Model',
       tone: 'idle',
       badge: null,
