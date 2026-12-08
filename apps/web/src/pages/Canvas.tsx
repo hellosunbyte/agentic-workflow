@@ -1,11 +1,13 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import {
   Background,
   BackgroundVariant,
+  MarkerType,
   ReactFlow,
   ReactFlowProvider,
   useReactFlow,
+  useNodesInitialized,
   type Edge,
 } from '@xyflow/react';
 import '@xyflow/react/dist/base.css';
@@ -30,8 +32,35 @@ export function CanvasPage() {
 function CanvasInner() {
   const { detail, base } = useProject();
   const [sel, setSel] = useState<string | null>(null);
-  const graph = useMemo(() => buildGraph(detail, base), [detail, base]);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [page, setPage] = useState(0);
+  const [compact, setCompact] = useState(() => window.matchMedia('(max-width: 760px)').matches);
+  useEffect(() => {
+    const media = window.matchMedia('(max-width: 760px)');
+    const update = () => setCompact(media.matches);
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, []);
+  const expanded = detail.agents.find((agent) => agent.id === expandedId);
+  const activeAgentId = expanded?.id;
+  const graph = useMemo(
+    () => buildGraph(detail, base, expanded?.id, { page, compact }),
+    [detail, base, expanded?.id, page, compact],
+  );
   const flow = useReactFlow();
+  const initialized = useNodesInitialized();
+  const pick = useCallback(
+    (id: string) => {
+      if (detail.agents.some((agent) => agent.id === id)) {
+        setExpandedId((current) => (current === id ? null : id));
+        setPage(0);
+        setSel(null);
+      } else {
+        setSel(id);
+      }
+    },
+    [detail.agents],
+  );
 
   const nodes: FlowNodeType[] = useMemo(
     () =>
@@ -39,11 +68,12 @@ function CanvasInner() {
         id: n.id,
         type: 'cr',
         position: { x: n.x, y: n.y },
-        data: { ...n, selected: n.id === sel, onPick: setSel },
+        data: { ...n, selected: n.id === sel || n.id === expanded?.id, onPick: pick },
+        zIndex: n.shape === 'task-group' ? -1 : 0,
         draggable: false,
         selectable: false,
       })),
-    [graph, sel],
+    [graph, sel, expanded?.id, pick],
   );
 
   const edges: Edge[] = useMemo(
@@ -54,7 +84,16 @@ function CanvasInner() {
         target: e.target,
         sourceHandle: e.sourceHandle,
         targetHandle: e.targetHandle,
-        type: e.variant === 'sub' ? 'straight' : 'default',
+        type: e.variant === 'sub' ? 'straight' : 'smoothstep',
+        markerEnd:
+          e.variant === 'sub'
+            ? undefined
+            : {
+                type: MarkerType.ArrowClosed,
+                width: 16,
+                height: 16,
+                color: e.variant === 'task' ? 'var(--accent)' : 'var(--edge)',
+              },
         label: e.label,
         labelBgPadding: [4, 2] as [number, number],
         className: e.variant,
@@ -66,17 +105,28 @@ function CanvasInner() {
 
   const panel = sel ? graph.panels[sel] : undefined;
 
-  // Keep the whole flow visible beside the side panel.
   const hasPanel = Boolean(panel);
-  useEffect(() => {
-    void flow.fitView({
-      padding: hasPanel
-        ? { top: '24px', bottom: '80px', left: '24px', right: '380px' }
-        : { top: '24px', bottom: '80px', left: '24px', right: '24px' },
+  const fit = useCallback(() => {
+    return flow.fitView({
+      nodes: activeAgentId ? [{ id: `tasks:${activeAgentId}` }] : undefined,
+      padding: {
+        top: '88px',
+        bottom: hasPanel && compact ? '310px' : '88px',
+        left: '32px',
+        right: hasPanel && !compact ? '388px' : '32px',
+      },
       maxZoom: 1,
-      duration: 200,
+      duration: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 240,
     });
-  }, [hasPanel, flow]);
+  }, [flow, hasPanel, activeAgentId, compact]);
+  const layoutKey = graph.nodes.map((node) => `${node.id}:${node.height ?? 0}`).join('|');
+  useEffect(() => {
+    if (!initialized) return;
+    const frame = requestAnimationFrame(() => {
+      void fit();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [hasPanel, expanded?.id, initialized, layoutKey, fit]);
   const { stats, project } = detail;
 
   return (
@@ -91,37 +141,82 @@ function CanvasInner() {
         maxZoom={1.8}
         nodesConnectable={false}
         proOptions={{ hideAttribution: true }}
-        onNodeClick={(_, n) => setSel(n.id)}
         onPaneClick={() => setSel(null)}
       >
         {/* Dot colour comes from --canvas-dot (styles.css) so it follows the theme. */}
         <Background variant={BackgroundVariant.Dots} gap={20} size={1} />
       </ReactFlow>
 
-      {project.status !== 'active' && project.status !== 'done' ? (
-        <PlanBanner detail={detail} base={base} />
-      ) : project.status === 'done' ? (
-        <div className="canvas-banner" role="status">
-          <span className="status-dot" style={{ background: 'var(--done)' }} />
-          <div className="grow">
-            <b>Project done</b>
-            <span className="muted">Every task is merged. Add a task to put the team back to work.</span>
+      {!expanded &&
+        (project.status !== 'active' && project.status !== 'done' ? (
+          <PlanBanner detail={detail} base={base} />
+        ) : project.status === 'done' ? (
+          <div className="canvas-banner" role="status">
+            <span className="status-dot" style={{ background: 'var(--done)' }} />
+            <div className="grow">
+              <b>Project done</b>
+              <span className="muted">Every task is merged. Add a task to put the team back to work.</span>
+            </div>
+            <Link className="btn ghost" to={`${base}/tasks`}>
+              Add a task
+            </Link>
           </div>
-          <Link className="btn ghost" to={`${base}/tasks`}>
-            Add a task
-          </Link>
+        ) : (
+          !sel && <div className="canvas-hint">Select an agent to explore its tasks</div>
+        ))}
+
+      {expanded && (
+        <div className="canvas-focus" aria-label="Expanded agent" role="region">
+          <button
+            className="btn ghost sm"
+            onClick={() => {
+              setExpandedId(null);
+              setSel(null);
+            }}
+          >
+            ← Workflow
+          </button>
+          <span className="canvas-focus-name">
+            {expanded.name}
+            <span>{graph.nodes.find((node) => node.id === expanded.id)?.taskCount} tasks</span>
+          </span>
+          <button className="btn ghost sm" onClick={() => setSel(expanded.id)}>
+            Agent details
+          </button>
+          {graph.expansion && graph.expansion.pages > 1 && (
+            <div className="canvas-task-paging" aria-label="Task pages">
+              <button
+                className="icon-btn"
+                aria-label="Previous tasks"
+                disabled={graph.expansion.page === 0}
+                onClick={() => {
+                  setPage(graph.expansion!.page - 1);
+                  setSel(null);
+                }}
+              >
+                ‹
+              </button>
+              <span aria-live="polite">
+                {graph.expansion.page + 1} / {graph.expansion.pages}
+              </span>
+              <button
+                className="icon-btn"
+                aria-label="Next tasks"
+                disabled={graph.expansion.page + 1 === graph.expansion.pages}
+                onClick={() => {
+                  setPage(graph.expansion!.page + 1);
+                  setSel(null);
+                }}
+              >
+                ›
+              </button>
+            </div>
+          )}
         </div>
-      ) : (
-        !sel && <div className="canvas-hint">Click any node to see what it’s doing</div>
       )}
 
       <div className="canvas-zoom">
-        <button
-          type="button"
-          className="icon-btn"
-          aria-label="Fit to view"
-          onClick={() => flow.fitView({ padding: 0.15, maxZoom: 1 })}
-        >
+        <button type="button" className="icon-btn" aria-label="Fit to view" onClick={() => fit()}>
           <FitIcon size={16} />
         </button>
         <button type="button" className="icon-btn" aria-label="Zoom in" onClick={() => flow.zoomIn()}>

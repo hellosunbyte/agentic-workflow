@@ -7,9 +7,11 @@ import { api } from '../lib/api';
 import { money, plural } from '../lib/format';
 import { useResource } from '../lib/live';
 
-const STATUS: Record<ProjectStatus, { text: string; tone: string }> = {
+// A newer backend can return this planner state while this frontend is being tested separately.
+const STATUS: Record<ProjectStatus | 'plan_waiting', { text: string; tone: string }> = {
   draft: { text: 'No plan yet', tone: 'idle' },
   planning: { text: 'Planning', tone: 'working' },
+  plan_waiting: { text: 'Planner needs your input', tone: 'attention' },
   plan_review: { text: 'Plan ready for you', tone: 'attention' },
   active: { text: 'Active', tone: 'working' },
   done: { text: 'Done', tone: 'done' },
@@ -58,7 +60,9 @@ export function ProjectsPage() {
         {data && data.length > 0 && (
           <ul className="project-grid plain">
             {data?.map((p) => {
-              const s = STATUS[p.status];
+              const s = Object.hasOwn(STATUS, p.status)
+                ? STATUS[p.status]
+                : { text: 'Status unavailable', tone: 'idle' };
               const st = p.stats;
               const pct = st.tasksTotal ? Math.round((st.tasksDone / st.tasksTotal) * 100) : 0;
               const budgetPct = p.settings.weeklyBudgetUsd
