@@ -16,6 +16,7 @@ export class CodexProvider implements AgentProvider {
     const thread = this.codex.startThread({
       workingDirectory: req.cwd,
       model: req.model || undefined,
+      modelReasoningEffort: req.effort,
       sandboxMode: req.access === 'write' ? 'workspace-write' : 'read-only',
       approvalPolicy: 'never',
       skipGitRepoCheck: true,

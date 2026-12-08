@@ -162,7 +162,7 @@ export function ProjectSettingsPage() {
             {ROLES.map(({ role, label }) => (
               <div key={role} className="field">
                 <span id={`prov-${role}`}>{label}</span>
-                <div className="row-inline">
+                <div className="provider-choice">
                   <select
                     className="select"
                     aria-labelledby={`prov-${role}`}
@@ -187,12 +187,17 @@ export function ProjectSettingsPage() {
                     provider={s.providers[role].provider}
                     label={`${label} model`}
                     value={s.providers[role].model ?? ''}
-                    onChange={(model) =>
+                    effort={s.providers[role].effort}
+                    onChange={(model, effort) =>
                       setS({
                         ...s,
                         providers: {
                           ...s.providers,
-                          [role]: { ...s.providers[role], model },
+                          [role]: {
+                            provider: s.providers[role].provider,
+                            model,
+                            ...(effort ? { effort } : {}),
+                          },
                         },
                       })
                     }

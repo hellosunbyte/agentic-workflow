@@ -86,6 +86,7 @@ export class AgentRunner {
         prompt: input.prompt,
         cwd: input.cwd,
         model: choice.model,
+        effort: choice.effort,
         access: input.access,
         signal: controller.signal,
         maxBudgetUsd: remaining,

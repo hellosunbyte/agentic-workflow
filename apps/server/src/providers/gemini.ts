@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { z } from 'zod';
+import { geminiRuntimeModel } from '@control-room/shared';
 import type { AgentProvider, AgentRunRequest, AgentRunResult } from './types';
 
 const tokenCount = z.number().finite().nonnegative().default(0);
@@ -45,7 +46,9 @@ export class GeminiProvider implements AgentProvider {
       ),
     ];
     if (req.access === 'write') args.push('--dangerously-skip-permissions');
-    if (req.model) args.push('--model', req.model);
+    const model = geminiRuntimeModel(req.model, req.effort);
+    if (model) args.push('--model', model);
+    if (req.effort) args.push('--effort', req.effort);
     const { stdout, stderr, error } = await new Promise<{
       stdout: string;
       stderr: string;

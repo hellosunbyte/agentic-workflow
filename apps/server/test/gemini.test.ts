@@ -64,6 +64,19 @@ afterEach(async () => {
 });
 
 describe('Gemini provider', () => {
+  it('resolves a Gemini model family and forwards the chosen thinking effort to agy', async () => {
+    const result = await new GeminiProvider().run({
+      ...request,
+      model: 'gemini-4-hydrogen',
+      effort: 'medium',
+    });
+    expect(JSON.parse(result.text).args.slice(-4)).toEqual([
+      '--model',
+      'gemini-4-hydrogen-medium',
+      '--effort',
+      'medium',
+    ]);
+  });
   it('runs agy in the worktree with a literal prompt and model, accounting for usage without counting thinking twice', async () => {
     const onProgress = vi.fn();
     const result = await new GeminiProvider({ inPerMTok: 2, outPerMTok: 10 }).run({

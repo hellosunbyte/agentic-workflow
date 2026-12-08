@@ -102,7 +102,13 @@ for each role.
 Claude, Codex and Gemini each have a model dropdown with provider-specific presets. **Provider
 default** leaves model selection to the provider. **Custom model…** accepts a model ID or alias,
 including an Antigravity model slug from `agy models`; existing custom IDs remain editable.
-Changing the provider resets that role's model to the provider default. Mock agents have no model.
+The model control appears below the AI provider control. Hover over a model to open its thinking-effort
+submenu, then choose a supported effort or **Model default**. Click or use the arrow keys to access
+the same submenu with touch or keyboard. Models without adjustable effort are selected directly.
+Model names appear once, with thinking effort saved separately. Existing Gemini IDs that include an
+effort suffix are recognized automatically. Claude receives effort through its SDK, Codex through
+thread reasoning settings, and Gemini through Antigravity's model slug and effort flag.
+Changing the provider resets that role's model and effort. Mock agents have no model.
 The preset list is maintained in the app, and availability depends on the signed-in account.
 
 ## Planned: any model, including local ones

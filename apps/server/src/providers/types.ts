@@ -1,4 +1,4 @@
-import type { AgentRole, ProviderId } from '@control-room/shared';
+import type { AgentRole, ProviderId, ThinkingEffort } from '@control-room/shared';
 
 export interface AgentRunRequest {
   role: AgentRole;
@@ -8,6 +8,7 @@ export interface AgentRunRequest {
   /** Working directory (a git worktree or the project clone). */
   cwd: string;
   model?: string;
+  effort?: ThinkingEffort;
   /** `read-only` agents may read and search; `write` agents may edit files and run commands in cwd. */
   access: 'read-only' | 'write';
   signal?: AbortSignal;

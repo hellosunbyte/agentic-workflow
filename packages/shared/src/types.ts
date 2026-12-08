@@ -10,11 +10,13 @@ export type AgentRole = 'planner' | 'developer' | 'qa' | 'reviewer';
 
 /** Model providers using the server machine's login, plus a mock for demos and tests. */
 export type ProviderId = 'claude' | 'codex' | 'gemini' | 'mock';
+export type ThinkingEffort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
 export interface ProviderChoice {
   provider: ProviderId;
   /** Model name passed to the provider; empty = the provider's default. */
   model?: string;
+  effort?: ThinkingEffort;
 }
 
 export type ProjectStatus = 'draft' | 'planning' | 'plan_review' | 'active' | 'done';

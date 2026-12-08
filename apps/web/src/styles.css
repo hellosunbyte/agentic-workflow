@@ -1427,7 +1427,7 @@ select {
 }
 
 .grid-2.providers {
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
 }
 
 .row-inline {
@@ -1450,6 +1450,121 @@ select {
   flex-direction: column;
   gap: 8px;
   min-width: 0;
+}
+
+.provider-choice {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.model-anchor {
+  position: relative;
+}
+
+.model-trigger {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+}
+
+.model-trigger > span:first-child,
+.model-item > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.model-popover {
+  position: absolute;
+  z-index: 80;
+  top: calc(100% + 6px);
+  left: 0;
+  width: 100%;
+}
+
+.model-popover.above {
+  top: auto;
+  bottom: calc(100% + 6px);
+}
+
+.model-popover.submenu-left .effort-menu {
+  left: auto;
+  right: calc(100% - 1px);
+}
+
+.model-popover.submenu-below .effort-menu {
+  position: static;
+  width: 100%;
+  margin-top: 4px;
+}
+
+.model-popover.submenu-below .model-menu,
+.model-popover.submenu-below .effort-menu {
+  max-height: min(220px, 26vh);
+}
+
+.model-menu,
+.effort-menu {
+  min-width: 0;
+  max-height: min(360px, 55vh);
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--panel);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 20%);
+}
+
+.effort-menu {
+  position: absolute;
+  top: 0;
+  left: calc(100% - 1px);
+  width: 180px;
+}
+
+.model-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.model-item:hover,
+.model-item:focus-visible,
+.model-item.active {
+  outline: none;
+  background: var(--surface-hover);
+}
+
+.model-item[aria-checked='true'] {
+  color: var(--accent-soft);
+}
+
+.effort-heading,
+.model-effort {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.effort-heading {
+  padding: 8px 10px;
 }
 
 .danger-zone {
