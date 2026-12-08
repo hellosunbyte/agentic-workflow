@@ -64,11 +64,11 @@ v1 ships four implementations. You pick one per project and per role in project 
 | `mock`   | none                             | none                                                                  | Fixed $0.05 per run                                             |
 
 Sign in once on the machine that runs the server, either in a terminal there or in the app: open
-**Terminal** in the rail (or press <kbd>Ctrl</kbd>+<kbd>`</kbd>) and press **Sign in to Claude** (runs
+**Terminal** in the rail (or press <kbd>Ctrl</kbd>+<kbd>&#96;</kbd>) and press **Sign in to Claude** (runs
 `claude`; then type `/login`), **Sign in to Codex** (runs `codex login`), or **Sign in to Gemini**
 (runs `agy`; complete its sign-in flow). Install
-[Antigravity CLI](https://antigravity.google/download) first and ensure `agy`is on the server's PATH.
-The app keeps the provider name **Gemini** and the provider id`gemini`. The built-in terminal is
+[Antigravity CLI](https://antigravity.google/download) first and ensure `agy` is on the server's PATH.
+The app keeps the provider name **Gemini** and the provider id `gemini`. The built-in terminal is
 on while the server listens on 127.0.0.1; see [Terminal](../README.md#terminal) for its security model
 and `ENABLE_TERMINAL`.
 
@@ -86,8 +86,9 @@ its canonical path when symlinks are involved. This includes repository metadata
 which Antigravity may otherwise ask permission to read and then deny in headless mode. They use
 request-review mode with explicit deny rules for file writes,
 commands, MCP and browser execution. Developer and QA runs use automatic tool approval, with the
-same host access as the server user. Role instructions and the task are passed as a literal prompt
-argument. Antigravity handles repository rules using its own configuration.
+same host access as the server user. Role instructions and the task are sent as one framed JSON message
+on stdin, with `stream-json` input and output. Large briefs and diffs therefore avoid command-line
+argument limits. Antigravity handles repository rules using its own configuration.
 
 Gemini cost is an estimate (zero unless pricing is configured). Antigravity's output token count
 already includes thinking tokens, so they are not added again. Like Codex, it does not enforce a

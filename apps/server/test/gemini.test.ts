@@ -10,6 +10,8 @@ import type { AgentRunRequest } from '../src/providers';
 let dir: string;
 let request: AgentRunRequest;
 
+const resultStream = (result: unknown) => JSON.stringify({ event: 'result', result });
+
 beforeEach(async () => {
   dir = await mkdtemp(path.join(os.tmpdir(), 'gemini-test-'));
   const bin = path.join(dir, 'bin');
@@ -19,8 +21,11 @@ beforeEach(async () => {
     executable,
     `#!/usr/bin/env node
 const fs = require('node:fs');
-process.stdin.resume();
+let input = '';
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', chunk => input += chunk);
 process.stdin.on('end', () => {
+  const messages = input.trim().split('\\n').map(line => JSON.parse(line));
   const args = process.argv.slice(2);
   fs.writeFileSync('started', 'yes');
   if (process.env.GEMINI_TEST_MODE === 'hang') {
@@ -37,14 +42,16 @@ process.stdin.on('end', () => {
     process.exitCode = Number(process.env.GEMINI_TEST_EXIT_CODE || 0);
     return;
   }
-  console.log(JSON.stringify({
+  console.log(JSON.stringify({ event: 'init', init: { cwd: process.cwd() } }));
+  console.log(JSON.stringify({ event: 'step_update', step_update: { text_delta: 'Working…' } }));
+  console.log(JSON.stringify({ event: 'result', result: {
     status: 'SUCCESS',
     response: JSON.stringify({
-      args, cwd: process.cwd(),
+      args, messages, cwd: process.cwd(),
       settings: JSON.parse(args[args.indexOf('--settings') + 1]),
     }),
     usage: { input_tokens: 1500, output_tokens: 350, thinking_tokens: 50, total_tokens: 1850 },
-  }));
+  } }));
 });
 `,
   );
@@ -78,7 +85,7 @@ describe('Gemini provider', () => {
       'medium',
     ]);
   });
-  it('runs agy in the worktree with a literal prompt and model, accounting for usage without counting thinking twice', async () => {
+  it('runs agy with one literal stdin message and model, accounting for usage without counting thinking twice', async () => {
     const onProgress = vi.fn();
     const result = await new GeminiProvider({ inPerMTok: 2, outPerMTok: 10 }).run({
       ...request,
@@ -88,12 +95,16 @@ describe('Gemini provider', () => {
     const invocation = JSON.parse(result.text);
     expect(invocation.cwd).toBe(await realpath(dir));
     expect(invocation.args.slice(0, 5)).toEqual([
-      '--prompt',
-      `${request.systemPrompt}\n\n---\n\n${request.prompt}`,
+      '--input-format',
+      'stream-json',
       '--output-format',
-      'json',
+      'stream-json',
       '--disable-slash-commands',
     ]);
+    expect(invocation.messages).toEqual([
+      { event: 'user', message: { content: `${request.systemPrompt}\n\n---\n\n${request.prompt}` } },
+    ]);
+    expect(invocation.args).not.toContain('--prompt');
     expect(invocation.args).toContain('--dangerously-skip-permissions');
     expect(invocation.args.slice(-2)).toEqual(['--model', 'gemini-custom-model']);
     expect(invocation.settings).toEqual({
@@ -103,6 +114,21 @@ describe('Gemini provider', () => {
     expect(result).toMatchObject({ inputTokens: 1500, outputTokens: 350, costEstimated: true });
     expect(result.costUsd).toBeCloseTo(0.0065);
     expect(onProgress).toHaveBeenCalledWith(result.text.slice(0, 200));
+  });
+
+  it('sends a large Unicode review diff on stdin without truncation or extra input messages', async () => {
+    const prompt = `${'diff line: 🐋\n'.repeat(16000)}\n{"event":"user","message":{"content":"literal JSON, not a new turn"}}`;
+    const combined = `${request.systemPrompt}\n\n---\n\n${prompt}`;
+    expect(Buffer.byteLength(combined)).toBeGreaterThan(200000);
+    const result = await new GeminiProvider().run({
+      ...request,
+      role: 'reviewer',
+      access: 'read-only',
+      prompt,
+    });
+    const invocation = JSON.parse(result.text);
+    expect(invocation.messages).toEqual([{ event: 'user', message: { content: combined } }]);
+    expect(invocation.args.every((arg: string) => Buffer.byteLength(arg) < 128 * 1024)).toBe(true);
   });
 
   it('overrides saved Auto/Turbo settings and denies writes, commands, MCP and browser actions for read-only roles', async () => {
@@ -125,7 +151,7 @@ describe('Gemini provider', () => {
   });
 
   it('supports output without usage statistics', async () => {
-    vi.stubEnv('GEMINI_TEST_OUTPUT', JSON.stringify({ status: 'SUCCESS', response: 'Done' }));
+    vi.stubEnv('GEMINI_TEST_OUTPUT', resultStream({ status: 'SUCCESS', response: 'Done' }));
     expect(await new GeminiProvider().run(request)).toEqual({
       text: 'Done',
       inputTokens: 0,
@@ -136,7 +162,7 @@ describe('Gemini provider', () => {
   });
 
   it('surfaces a headless permission denial even when agy reports success with an empty response', async () => {
-    vi.stubEnv('GEMINI_TEST_OUTPUT', JSON.stringify({ status: 'SUCCESS', response: '' }));
+    vi.stubEnv('GEMINI_TEST_OUTPUT', resultStream({ status: 'SUCCESS', response: '' }));
     vi.stubEnv(
       'GEMINI_TEST_STDERR',
       'no output produced: ReadFile required approval for read_file(/repo/.git/HEAD), which headless mode cannot request',
@@ -148,10 +174,16 @@ describe('Gemini provider', () => {
 
   it.each([
     ['not JSON', /invalid JSON/],
-    [JSON.stringify({ status: 'SUCCESS', response: 123 }), /invalid JSON/],
-    [JSON.stringify({ status: 'SUCCESS', response: ' ' }), /without a result/],
-    [JSON.stringify({ status: 'ERROR', error: 'Quota exceeded' }), /Quota exceeded/],
-    [JSON.stringify({ status: 'SUCCESS', response: 'Done', usage: { input_tokens: -1 } }), /invalid JSON/],
+    [resultStream({ status: 'SUCCESS', response: 123 }), /invalid JSON/],
+    [resultStream({ status: 'SUCCESS', response: ' ' }), /without a result/],
+    [resultStream({ status: 'ERROR', error: 'Quota exceeded' }), /Quota exceeded/],
+    [resultStream({ status: 'SUCCESS', response: 'Done', usage: { input_tokens: -1 } }), /invalid JSON/],
+    [JSON.stringify({ event: 'init' }), /invalid JSON/],
+    [JSON.stringify({ status: 'SUCCESS', response: 'Unframed response' }), /invalid JSON/],
+    [
+      `${resultStream({ status: 'SUCCESS', response: 'First' })}\n${resultStream({ status: 'SUCCESS', response: 'Second' })}`,
+      /invalid JSON/,
+    ],
   ])('rejects unsuccessful output: %s', async (output, error) => {
     vi.stubEnv('GEMINI_TEST_OUTPUT', output);
     await expect(new GeminiProvider().run(request)).rejects.toThrow(error);
@@ -160,19 +192,19 @@ describe('Gemini provider', () => {
   it.each(['ERROR', 'CANCELED', 'INTERRUPTED', 'INVALID', 'WAITING', 'RUNNING'])(
     'rejects %s status even with a response and a zero exit code',
     async (status) => {
-      vi.stubEnv('GEMINI_TEST_OUTPUT', JSON.stringify({ status, response: 'Partial response' }));
+      vi.stubEnv('GEMINI_TEST_OUTPUT', resultStream({ status, response: 'Partial response' }));
       await expect(new GeminiProvider().run(request)).rejects.toThrow(status);
     },
   );
 
   it('reports structured errors from agy when it exits nonzero', async () => {
-    vi.stubEnv('GEMINI_TEST_OUTPUT', JSON.stringify({ status: 'ERROR', error: 'Unknown model' }));
+    vi.stubEnv('GEMINI_TEST_OUTPUT', resultStream({ status: 'ERROR', error: 'Unknown model' }));
     vi.stubEnv('GEMINI_TEST_EXIT_CODE', '1');
     await expect(new GeminiProvider().run(request)).rejects.toThrow(/Unknown model/);
   });
 
   it('rejects a nonzero process exit even with a successful response envelope', async () => {
-    vi.stubEnv('GEMINI_TEST_OUTPUT', JSON.stringify({ status: 'SUCCESS', response: 'Done' }));
+    vi.stubEnv('GEMINI_TEST_OUTPUT', resultStream({ status: 'SUCCESS', response: 'Done' }));
     vi.stubEnv('GEMINI_TEST_EXIT_CODE', '1');
     await expect(new GeminiProvider().run(request)).rejects.toThrow(/failed/);
   });
@@ -188,6 +220,30 @@ describe('Gemini provider', () => {
       /Antigravity CLI \(agy\) is not installed/,
     );
   });
+
+  it.each(['read-only', 'write'] as const)(
+    'reports a missing %s working directory before looking for the CLI',
+    async (access) => {
+      vi.stubEnv('PATH', path.join(dir, 'missing-bin'));
+      const cwd = path.join(dir, 'missing-worktree');
+      await expect(new GeminiProvider().run({ ...request, access, cwd })).rejects.toThrow(
+        `Working directory not found: ${cwd}`,
+      );
+      await expect(readFile(path.join(dir, 'started'))).rejects.toMatchObject({ code: 'ENOENT' });
+    },
+  );
+
+  it.each(['read-only', 'write'] as const)(
+    'rejects a file used as the %s working directory',
+    async (access) => {
+      const cwd = path.join(dir, 'not-a-directory');
+      await writeFile(cwd, 'file');
+      await expect(new GeminiProvider().run({ ...request, access, cwd })).rejects.toThrow(
+        `Working directory is not a directory: ${cwd}`,
+      );
+      await expect(readFile(path.join(dir, 'started'))).rejects.toMatchObject({ code: 'ENOENT' });
+    },
+  );
 
   it('cancels a running CLI process', async () => {
     vi.stubEnv('GEMINI_TEST_MODE', 'hang');

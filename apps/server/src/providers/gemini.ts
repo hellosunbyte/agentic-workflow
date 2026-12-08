@@ -1,11 +1,12 @@
 import { execFile } from 'node:child_process';
-import { realpath } from 'node:fs/promises';
+import { realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { geminiRuntimeModel } from '@control-room/shared';
 import type { AgentProvider, AgentRunRequest, AgentRunResult } from './types';
 
 const tokenCount = z.number().finite().nonnegative().default(0);
+const streamEventSchema = z.object({ event: z.string(), result: z.unknown().optional() });
 const outputSchema = z.object({
   status: z.string(),
   response: z.string().optional(),
@@ -26,13 +27,18 @@ export class GeminiProvider implements AgentProvider {
 
   async run(req: AgentRunRequest): Promise<AgentRunResult> {
     req.signal?.throwIfAborted();
-    const readRoots =
-      req.access === 'read-only' ? [...new Set([path.resolve(req.cwd), await realpath(req.cwd)])] : [];
+    const cwd = path.resolve(req.cwd);
+    const directory = await stat(cwd).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') throw new Error(`Working directory not found: ${cwd}`);
+      throw error;
+    });
+    if (!directory.isDirectory()) throw new Error(`Working directory is not a directory: ${cwd}`);
+    const readRoots = req.access === 'read-only' ? [...new Set([cwd, await realpath(cwd)])] : [];
     const args = [
-      '--prompt',
-      `${req.systemPrompt}\n\n---\n\n${req.prompt}`,
+      '--input-format',
+      'stream-json',
       '--output-format',
-      'json',
+      'stream-json',
       '--disable-slash-commands',
       '--settings',
       JSON.stringify(
@@ -63,7 +69,7 @@ export class GeminiProvider implements AgentProvider {
         'agy',
         args,
         {
-          cwd: req.cwd,
+          cwd,
           signal: req.signal,
           encoding: 'utf8',
           maxBuffer: 16 * 1024 * 1024,
@@ -84,15 +90,31 @@ export class GeminiProvider implements AgentProvider {
       );
       // The CLI may exit before consuming stdin (e.g. missing credentials); execFile reports it.
       child.stdin?.on('error', () => {});
-      child.stdin?.end();
+      // One framed turn avoids OS argument-size limits and preserves literal newlines in the prompt.
+      child.stdin?.end(
+        `${JSON.stringify({
+          event: 'user',
+          message: { content: `${req.systemPrompt}\n\n---\n\n${req.prompt}` },
+        })}\n`,
+      );
     });
 
     let output: z.infer<typeof outputSchema>;
     try {
-      output = outputSchema.parse(JSON.parse(stdout));
+      let result: unknown;
+      let results = 0;
+      for (const line of stdout.split(/\r?\n/).filter((line) => line.trim())) {
+        const event = streamEventSchema.parse(JSON.parse(line));
+        if (event.event === 'result') {
+          result = event.result;
+          results++;
+        }
+      }
+      if (results !== 1) throw new Error('Expected one result for the single input turn');
+      output = outputSchema.parse(result);
     } catch {
       if (error) throw new Error(`Gemini run via agy failed: ${stderr.trim() || error.message}`);
-      throw new Error('Antigravity CLI (agy) returned invalid JSON output');
+      throw new Error('Antigravity CLI (agy) returned an invalid JSON result stream');
     }
     if (error || output.status !== 'SUCCESS' || output.error) {
       throw new Error(
