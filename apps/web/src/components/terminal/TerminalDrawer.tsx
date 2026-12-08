@@ -237,6 +237,17 @@ export function TerminalDrawer({ open, onOpenChange, onDockedHeight }: TerminalD
           </button>
           <button
             type="button"
+            className="term-btn"
+            disabled={!enabled}
+            aria-label="Sign in to Gemini"
+            title="Opens Gemini CLI in a new tab; choose Sign in with Google"
+            onClick={() => signIn('Gemini sign-in', 'gemini')}
+          >
+            <span className="term-long">Sign in to </span>
+            Gemini
+          </button>
+          <button
+            type="button"
             className="term-icon"
             aria-label={collapsed ? 'Expand terminal' : 'Collapse terminal'}
             aria-expanded={!collapsed}

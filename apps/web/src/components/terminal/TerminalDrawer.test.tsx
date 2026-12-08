@@ -108,13 +108,17 @@ describe('Terminal drawer', () => {
     expect(screen.getByRole('tab', { name: 'Terminal 1' })).toBeInTheDocument();
   });
 
-  it('types the sign-in command into a new tab once the shell is ready', async () => {
+  it.each([
+    ['Claude', 'claude'],
+    ['Codex', 'codex login'],
+    ['Gemini', 'gemini'],
+  ])('types the %s sign-in command into a new tab once the shell is ready', async (provider, command) => {
     const user = userEvent.setup();
     renderLayout();
     await user.click(railButton());
     await screen.findByRole('tab', { name: 'Terminal 1' });
-    await user.click(screen.getByRole('button', { name: 'Sign in to Claude' }));
-    expect(await screen.findByRole('tab', { name: 'Claude sign-in' })).toHaveAttribute(
+    await user.click(screen.getByRole('button', { name: `Sign in to ${provider}` }));
+    expect(await screen.findByRole('tab', { name: `${provider} sign-in` })).toHaveAttribute(
       'aria-selected',
       'true',
     );
@@ -122,13 +126,13 @@ describe('Terminal drawer', () => {
     await vi.waitFor(() => expect(FakeSocket.all.length).toBeGreaterThan(1));
     const socket = FakeSocket.all.at(-1)!;
     act(() => socket.receive({ type: 'ready', shell: '/bin/bash', cwd: '/home/me' }));
-    expect(socket.sent).toContainEqual({ type: 'input', data: 'claude\r' });
+    expect(socket.sent).toContainEqual({ type: 'input', data: `${command}\r` });
 
     act(() => socket.onclose?.());
     expect(await screen.findByRole('button', { name: 'Reconnect' })).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'Close Claude sign-in' }));
-    expect(screen.queryByRole('tab', { name: 'Claude sign-in' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: `Close ${provider} sign-in` }));
+    expect(screen.queryByRole('tab', { name: `${provider} sign-in` })).not.toBeInTheDocument();
     expect(screen.getByRole('tab', { name: 'Terminal 1' })).toHaveAttribute('aria-selected', 'true');
   });
 
@@ -139,6 +143,7 @@ describe('Terminal drawer', () => {
     await user.click(railButton());
     expect(await screen.findByText('Set ENABLE_TERMINAL=1 to allow it.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Sign in to Codex' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Sign in to Gemini' })).toBeDisabled();
     expect(screen.queryByRole('tab')).not.toBeInTheDocument();
     expect(FakeSocket.all).toHaveLength(0);
   });

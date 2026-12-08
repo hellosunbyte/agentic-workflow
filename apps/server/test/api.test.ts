@@ -54,6 +54,34 @@ describe('API', () => {
     expect(res.json().error).toMatch(/name/);
   });
 
+  it('creates and updates project roles with Gemini and preserves the model choice', async () => {
+    const { app } = await setup();
+    const choice = { provider: 'gemini', model: 'gemini-custom-model' };
+    const created = await app.inject({
+      method: 'POST',
+      url: '/api/projects',
+      payload: {
+        name: 'Gemini project',
+        brief: 'Build it',
+        repo: 'me/gemini',
+        generatePlan: false,
+        settings: { providers: { planner: choice, developer: choice, qa: choice, reviewer: choice } },
+      },
+    });
+    expect(created.statusCode).toBe(201);
+    const project = created.json();
+    expect(Object.values(project.settings.providers)).toEqual([choice, choice, choice, choice]);
+    const patched = await app.inject({
+      method: 'PATCH',
+      url: `/api/projects/${project.id}`,
+      payload: { settings: { providers: { reviewer: { provider: 'gemini', model: '' } } } },
+    });
+    expect(patched.statusCode).toBe(200);
+    const detail = (await app.inject(`/api/projects/${project.id}`)).json();
+    expect(detail.project.settings.providers.developer).toEqual(choice);
+    expect(detail.project.settings.providers.reviewer).toEqual({ provider: 'gemini', model: '' });
+  });
+
   it('answers a decision once and calls the engine hook', async () => {
     const { app, ctx } = await setup();
     const p = ctx.store.createProject({ name: 'X', brief: 'b', repo: 'a/b' });

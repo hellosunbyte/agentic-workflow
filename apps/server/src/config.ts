@@ -10,7 +10,7 @@ const schema = z.object({
   GITHUB_MODE: z.enum(['live', 'fake']).default('live'),
   GITHUB_TOKEN: z.string().default(''),
   /** Overrides every project's provider choice, e.g. `mock` to run the whole flow without a model. */
-  AGENT_PROVIDER_OVERRIDE: z.enum(['', 'claude', 'codex', 'mock']).default(''),
+  AGENT_PROVIDER_OVERRIDE: z.enum(['', 'claude', 'codex', 'gemini', 'mock']).default(''),
   TELEGRAM_BOT_TOKEN: z.string().default(''),
   TELEGRAM_CHAT_ID: z.string().default(''),
   APP_URL: z.string().default(''),

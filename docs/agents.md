@@ -54,31 +54,47 @@ interface AgentProvider {
 }
 ```
 
-v1 ships three implementations. You pick one per project and per role in project settings.
+v1 ships four implementations. You pick one per project and per role in project settings.
 
-| Provider | SDK                              | Auth (v1)                                                             | Cost reporting                                                  |
-| -------- | -------------------------------- | --------------------------------------------------------------------- | --------------------------------------------------------------- |
-| `claude` | `@anthropic-ai/claude-agent-sdk` | The Claude Code login on the server machine (`claude`, then `/login`) | Reported per run by the SDK (an estimate on subscription plans) |
-| `codex`  | `@openai/codex-sdk`              | The Codex CLI login on the server machine (`codex login`)             | Tokens only; set `CODEX_USD_PER_MTOK_IN/OUT` to estimate        |
-| `mock`   | none                             | none                                                                  | Fixed $0.05 per run                                             |
+| Provider | SDK                               | Auth (v1)                                                             | Cost reporting                                                  |
+| -------- | --------------------------------- | --------------------------------------------------------------------- | --------------------------------------------------------------- |
+| `claude` | `@anthropic-ai/claude-agent-sdk`  | The Claude Code login on the server machine (`claude`, then `/login`) | Reported per run by the SDK (an estimate on subscription plans) |
+| `codex`  | `@openai/codex-sdk`               | The Codex CLI login on the server machine (`codex login`)             | Tokens only; set `CODEX_USD_PER_MTOK_IN/OUT` to estimate        |
+| `gemini` | Gemini CLI (`@google/gemini-cli`) | Google sign-in on the server machine (`gemini`)                       | Tokens only; set `GEMINI_USD_PER_MTOK_IN/OUT` to estimate       |
+| `mock`   | none                              | none                                                                  | Fixed $0.05 per run                                             |
 
 Sign in once on the machine that runs the server, either in a terminal there or in the app: open
 **Terminal** in the rail (or press <kbd>Ctrl</kbd>+<kbd>`</kbd>) and press **Sign in to Claude** (runs
-`claude`; then type `/login`) or **Sign in to Codex** (runs `codex login`). The built-in terminal is
+`claude`; then type `/login`), **Sign in to Codex** (runs `codex login`), or **Sign in to Gemini**
+(runs `gemini`; choose **Sign in with Google**). Install Gemini CLI first with
+`npm install -g @google/gemini-cli`. The built-in terminal is
 on while the server listens on 127.0.0.1; see [Terminal](../README.md#terminal) for its security model
 and `ENABLE_TERMINAL`.
 
 Set `AGENT_PROVIDER_OVERRIDE=mock` (with `GITHUB_MODE=fake`) to watch the whole flow without any account.
 
 Both SDKs also accept API keys (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`) if you set them in the
-server's environment; v1 is designed and tested around the subscription logins.
+server's environment. Gemini CLI also accepts `GEMINI_API_KEY` and Vertex AI authentication;
+see the [Gemini authentication guide](https://geminicli.com/docs/get-started/authentication/).
+
+Gemini runs in [headless JSON mode](https://geminicli.com/docs/cli/headless/) in the agent's working
+directory. Leave its model field empty to use the CLI default, or enter a model name per role.
+Planner and reviewer runs restrict built-in tools to reading and searching, and disable MCP,
+extensions and hooks for those runs. Developer and QA runs use automatic tool approval, with the
+same host access as the server user. Prompts include the role instructions and task; Gemini loads
+`GEMINI.md`, `AGENTS.md` and `CLAUDE.md` for repository conventions.
+
+Gemini cost is an estimate (zero unless pricing is configured), including thinking tokens in
+output usage. Like Codex, it does not enforce a per-run USD limit; the dispatcher uses the reported
+estimate for the weekly budget. Subscription quotas and model availability still depend on the
+account signed in on the server.
 
 ## Planned: any model, including local ones
 
-v1 is an MVP limited to Claude and Codex with subscription login. The provider interface is the
+v1 supports Claude, Codex and Gemini with machine logins. The provider interface is the
 extension point for what comes next:
 
-- **Any SDK-based model**: a provider per vendor SDK (OpenAI Agents SDK, Google Gemini, Mistral, …),
+- **Any SDK-based model**: a provider per vendor SDK (OpenAI Agents SDK, Mistral, …),
   configured with API keys from the settings screen instead of a machine login.
 - **Local models**: an OpenAI-compatible provider pointed at Ollama, LM Studio, vLLM or llama.cpp
   servers (`baseUrl` + model name), run through a generic coding-agent loop (read/edit files, run
@@ -92,7 +108,8 @@ register it in `apps/server/src/providers/index.ts`, and add it to the provider 
 ## Safety
 
 Developer and QA agents can run any command inside their worktree with your user's permissions
-(the Claude provider runs with permissions bypassed; Codex uses its `workspace-write` sandbox).
+(the Claude provider runs with permissions bypassed; Codex uses its `workspace-write` sandbox;
+Gemini automatically approves tools for developer and QA runs).
 Run Control Room on a machine or VM dedicated to it, with a GitHub token scoped to the project
 repositories only. In local folder projects the platform pushes branches and merges into
 that folder's repository (never touching uncommitted work); the folder picker lists folder names

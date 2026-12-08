@@ -203,6 +203,7 @@ export function NewProjectPage() {
                   >
                     <option value="claude">Claude (subscription login)</option>
                     <option value="codex">Codex (subscription login)</option>
+                    <option value="gemini">Gemini (Google sign-in)</option>
                     <option value="mock">Mock agents (demo)</option>
                   </select>
                 </label>

@@ -14,7 +14,7 @@ import { answerDecision, DecisionError } from '../services/decisions';
 import { checkLocalRepo, listDirs, LocalRepoError, prepareLocalRepo } from '../services/local-repo';
 
 const providerChoice = z.object({
-  provider: z.enum(['claude', 'codex', 'mock']),
+  provider: z.enum(['claude', 'codex', 'gemini', 'mock']),
   model: z.string().max(200).optional(),
 });
 
