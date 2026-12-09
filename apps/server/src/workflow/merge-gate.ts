@@ -3,6 +3,7 @@ import type { ReviewOutput } from '../agents/output';
 import type { Store } from '../db/store';
 import type { GitHubClient, Tracker } from '../github';
 import { evaluateMerge } from './merge-rules';
+import { qaRework } from './rework';
 
 /**
  * After review: merge automatically when the project's rules allow it, otherwise hold the
@@ -49,16 +50,13 @@ export class MergeGate {
         return;
       case 'rework': {
         this.pending.delete(task.id);
-        this.store.updateTask(task.id, {
-          notes: [...task.notes, `Merge gate: ${decision.reason}. ${checks.summary}`],
-        });
         this.store.addEvent({
           projectId: project.id,
           taskId: task.id,
           type: 'merge.rework',
           message: `PR #${task.prNumber} sent back: ${decision.reason}`,
         });
-        await this.tracker.setStatus(task.id, 'ready');
+        await qaRework(this.store, this.tracker, task, `Merge gate: ${decision.reason}. ${checks.summary}`);
         return;
       }
       case 'hold': {

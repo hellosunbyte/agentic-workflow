@@ -131,4 +131,5 @@ export const migrations: string[] = [
   INSERT INTO plan_messages (id, project_id, role, content, created_at, kind)
     SELECT 'brief_' || id, id, 'user', brief, created_at, 'brief' FROM projects;
   `,
+  `ALTER TABLE tasks ADD COLUMN qa_failures INTEGER NOT NULL DEFAULT 0;`,
 ];

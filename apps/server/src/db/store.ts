@@ -92,6 +92,7 @@ const toTask = (r: Row): Task => ({
   prNumber: (r.pr_number as number | null) ?? null,
   prUrl: (r.pr_url as string | null) ?? null,
   reviewRounds: r.review_rounds as number,
+  qaFailures: r.qa_failures as number,
   notes: json(r.notes, []),
   timeline: json(r.timeline, []),
   createdAt: r.created_at as string,
@@ -484,7 +485,7 @@ export class Store {
       .prepare(
         `UPDATE tasks SET milestone_id=?, issue_number=?, title=?, body=?, acceptance_criteria=?, depends_on=?,
          status=?, resume_status=?, assignee_id=?, branch=?, pr_number=?, pr_url=?, review_rounds=?, notes=?,
-         updated_at=? WHERE id=?`,
+         qa_failures=?, updated_at=? WHERE id=?`,
       )
       .run(
         n.milestoneId,
@@ -501,6 +502,7 @@ export class Store {
         n.prUrl,
         n.reviewRounds,
         JSON.stringify(n.notes),
+        n.qaFailures,
         nowIso(),
         id,
       );

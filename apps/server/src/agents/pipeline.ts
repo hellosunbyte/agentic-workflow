@@ -16,6 +16,7 @@ import {
 } from './prompts';
 import { BudgetExceededError, type AgentRunner } from './runner';
 import type { Workspace } from './workspace';
+import { qaRework } from '../workflow/rework';
 
 const MAX_FAILURES = 3;
 
@@ -128,7 +129,7 @@ export class Pipeline {
         branch,
         `${task.title} (#${task.issueNumber})\n\n${out.summary}`.trim(),
       );
-      if (!pushed && !task.prNumber) {
+      if (!pushed) {
         this.ask(
           project,
           task,
@@ -251,11 +252,7 @@ export class Pipeline {
           type: 'qa.failed',
           message: `${ref(task)} failed QA: ${why.join('; ').slice(0, 160)}`,
         });
-        const t = this.store.getTask(task.id)!;
-        this.store.updateTask(task.id, {
-          notes: [...t.notes, `QA failed: ${why.join('\n')}`.slice(0, 4000)],
-        });
-        await this.tracker.setStatus(task.id, 'ready');
+        await qaRework(this.store, this.tracker, task, `QA failed: ${why.join('\n')}`);
       }
       this.failures.delete(`qa:${task.id}`);
       this.free(agent);
