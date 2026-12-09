@@ -138,12 +138,16 @@ export class Dispatcher {
     const tasks = this.store.listTasks(project.id);
     const agents = this.store.listAgents(project.id);
     const live = tasks.filter((t) => t.status !== 'draft' && t.status !== 'cancelled');
-    if (live.length && live.every((t) => t.status === 'done') && !agents.some((a) => this.busy.has(a.id))) {
+    if (
+      tasks.length &&
+      tasks.every((t) => t.status === 'done' || t.status === 'cancelled') &&
+      !agents.some((a) => this.busy.has(a.id))
+    ) {
       this.store.updateProject(project.id, { status: 'done', running: false });
       this.store.addEvent({
         projectId: project.id,
         type: 'project.done',
-        message: `All ${live.length} tasks are merged`,
+        message: `${live.length} tasks merged; ${tasks.length - live.length} cancelled`,
       });
       return;
     }

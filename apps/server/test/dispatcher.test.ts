@@ -54,6 +54,13 @@ async function setup(
 }
 
 describe('Dispatcher', () => {
+  it('finishes a project when every task was cancelled', async () => {
+    const s = await setup();
+    for (const t of s.store.listTasks(s.project.id)) s.store.updateTask(t.id, { status: 'cancelled' });
+    await s.engine.dispatcher.tick();
+    expect(s.store.getProject(s.project.id)).toMatchObject({ status: 'done', running: false });
+  });
+
   it('waits for the previous role to finish cleanup before handing off a task', async () => {
     const s = await setup({ settings: { maxConcurrency: 1 } });
     const [task] = s.store.listTasks(s.project.id);
