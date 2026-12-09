@@ -55,7 +55,8 @@ export class Dispatcher {
     for (const p of this.store.listProjects()) {
       const tasks = this.store.listTasks(p.id);
       const legacyQuestions =
-        !['active', 'done'].includes(p.status) && tasks.every((t) => t.status === 'draft')
+        !['active', 'done', 'discussion', 'discussing'].includes(p.status) &&
+        tasks.every((t) => t.status === 'draft')
           ? planQuestions(tasks.map((t) => t.title))
           : [];
       if (legacyQuestions.length && !this.store.isPlanWaiting(p.id)) {
@@ -63,6 +64,14 @@ export class Dispatcher {
         this.store.addPlanMessage(p.id, 'assistant', message);
         this.store.addEvent({ projectId: p.id, type: 'plan.question', message });
         this.store.updateProject(p.id, { status: 'plan_waiting' });
+      } else if (p.status === 'discussing') {
+        this.store.updateProject(p.id, { status: 'discussion' });
+        this.store.addEvent({
+          projectId: p.id,
+          type: 'plan.failed',
+          message:
+            'The server restarted before the discussion reply finished. Your conversation is unchanged; send a message to retry or start planning.',
+        });
       } else if (p.status === 'planning') {
         const waiting = this.store.isPlanWaiting(p.id);
         this.store.updateProject(p.id, {

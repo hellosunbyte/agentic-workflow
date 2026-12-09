@@ -123,14 +123,15 @@ export function buildGraph(detail: ProjectDetail, base: string): Graph {
   const queued = live.filter((t) => t.status === 'ready');
   const drafts = tasks.filter((t) => t.status === 'draft');
   const plannerWaiting = project.status === 'plan_waiting';
+  const discussing = project.status === 'discussion' || project.status === 'discussing';
   const plannerQuestion = recent((e) => e.type === 'plan.question', 1)[0];
   const waitingCount = openDecisions.length + Number(plannerWaiting);
 
   /* ----- brief (trigger) ----- */
   const briefBadge: Badge | null =
-    project.status === 'planning'
+    project.status === 'planning' || project.status === 'discussing'
       ? { kind: 'spinner' }
-      : project.status === 'plan_review' || project.status === 'draft' || plannerWaiting
+      : project.status === 'plan_review' || project.status === 'draft' || plannerWaiting || discussing
         ? { kind: 'alert' }
         : { kind: 'check' };
   nodes.push({
@@ -146,6 +147,8 @@ export function buildGraph(detail: ProjectDetail, base: string): Graph {
   });
   const briefStatus: Record<typeof project.status, string> = {
     draft: 'No plan yet',
+    discussion: 'Discuss the approach before starting a plan',
+    discussing: 'Planner is exploring ideas and options',
     planning: 'Planner is writing the plan',
     plan_waiting: 'The planner needs your answer before continuing',
     plan_review: `Plan waiting for your approval · ${plural(drafts.length, 'task')}`,
@@ -171,7 +174,8 @@ export function buildGraph(detail: ProjectDetail, base: string): Graph {
   const reviewer = agents.find((a) => a.role === 'reviewer');
 
   if (planner) {
-    const working = project.status === 'planning' || planner.status === 'working';
+    const working =
+      project.status === 'planning' || project.status === 'discussing' || planner.status === 'working';
     nodes.push({
       id: planner.id,
       shape: 'agent',
@@ -179,7 +183,7 @@ export function buildGraph(detail: ProjectDetail, base: string): Graph {
       y: CY - 40,
       glyph: 'robot',
       title: 'Planner',
-      subtitle: `${planner.name} · ${plannerWaiting ? 'needs your answer' : working ? 'planning' : project.status === 'plan_review' ? 'plan ready' : planner.status}`,
+      subtitle: `${planner.name} · ${plannerWaiting ? 'needs your answer' : discussing ? (working ? 'exploring ideas' : 'discussion') : working ? 'planning' : project.status === 'plan_review' ? 'plan ready' : planner.status}`,
       tone: plannerWaiting ? 'attention' : working ? 'working' : agentTone(planner),
       badge: working
         ? { kind: 'spinner' }
@@ -192,7 +196,13 @@ export function buildGraph(detail: ProjectDetail, base: string): Graph {
     panels[planner.id] = {
       kind: 'Planner agent',
       name: planner.name,
-      status: plannerWaiting ? 'Waiting for your answer' : working ? 'Planning' : agentStatus(planner),
+      status: plannerWaiting
+        ? 'Waiting for your answer'
+        : discussing
+          ? 'Discussing the approach'
+          : working
+            ? 'Planning'
+            : agentStatus(planner),
       tone: plannerWaiting ? 'attention' : working ? 'working' : agentTone(planner),
       now: plannerWaiting
         ? plannerQuestion || 'Open the conversation to answer the planner.'
@@ -201,7 +211,7 @@ export function buildGraph(detail: ProjectDetail, base: string): Graph {
       recent: recent((e) => e.agentId === planner.id),
       action: {
         label: plannerWaiting ? 'Answer planner' : 'Open conversation',
-        to: `${base}/canvas?planner=1`,
+        to: discussing ? `/new?project=${project.id}` : `${base}/canvas?planner=1`,
       },
     };
     edges.push({

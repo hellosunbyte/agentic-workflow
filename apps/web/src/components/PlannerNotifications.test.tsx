@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter, useLocation } from 'react-router';
+import { Link, MemoryRouter, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PlannerNotification } from '@control-room/shared';
 import { PlannerNotifications } from './PlannerNotifications';
@@ -48,9 +48,9 @@ function Location() {
   );
 }
 
-function renderNotifications() {
+function renderNotifications(initial = '/settings') {
   const page = () => (
-    <MemoryRouter initialEntries={['/settings']}>
+    <MemoryRouter initialEntries={[initial]}>
       <PlannerNotifications />
       <Location />
     </MemoryRouter>
@@ -160,4 +160,51 @@ describe('Planner notifications', () => {
     fireEvent.click(within(center).getByRole('button', { name: 'Try again' }));
     expect(resource.reload).toHaveBeenCalledTimes(1);
   });
+
+  it.each(['discussion', 'error'] as const)(
+    'keeps the current inline %s in the inbox without covering its composer with a toast',
+    async (kind) => {
+      resource.data = [{ ...question, kind }];
+      renderNotifications('/new?project=garden');
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: 'Planner notifications (1)' })).toBeInTheDocument(),
+      );
+      expect(
+        screen.queryByRole('button', { name: 'Dismiss planner notification for Garden app' }),
+      ).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Planner notifications (1)' }));
+      const center = screen.getByRole('region', { name: 'Planner notifications' });
+      expect(within(center).getByRole('link')).toHaveAttribute(
+        'href',
+        kind === 'discussion' ? '/new?project=garden' : '/projects/garden/canvas?planner=1',
+      );
+      expect(localStorage.getItem('control-room.planner.notifications.seen')).toContain(question.id);
+    },
+  );
+
+  it.each(['discussion', 'error'] as const)(
+    'removes an existing %s toast when you navigate into that inline discussion',
+    async (kind) => {
+      resource.data = [{ ...question, kind }];
+      render(
+        <MemoryRouter initialEntries={['/settings']}>
+          <PlannerNotifications />
+          <Link to="/new?project=garden">Resume garden</Link>
+          <Link to="/settings">Settings</Link>
+        </MemoryRouter>,
+      );
+      await screen.findByRole('button', { name: 'Dismiss planner notification for Garden app' });
+      fireEvent.click(screen.getByRole('link', { name: 'Resume garden' }));
+      await waitFor(() =>
+        expect(
+          screen.queryByRole('button', { name: 'Dismiss planner notification for Garden app' }),
+        ).not.toBeInTheDocument(),
+      );
+      fireEvent.click(screen.getByRole('link', { name: 'Settings' }));
+      expect(
+        screen.queryByRole('button', { name: 'Dismiss planner notification for Garden app' }),
+      ).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Planner notifications (1)' })).toBeInTheDocument();
+    },
+  );
 });

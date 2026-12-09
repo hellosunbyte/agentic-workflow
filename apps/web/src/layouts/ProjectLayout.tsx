@@ -47,7 +47,11 @@ export function ProjectLayout() {
           data && (
             <>
               <Link
-                to={`${location.pathname}?${plannerSearch}`}
+                to={
+                  data.project.status === 'discussion' || data.project.status === 'discussing'
+                    ? `/new?project=${projectId}`
+                    : `${location.pathname}?${plannerSearch}`
+                }
                 className="btn ghost sm"
                 aria-label={
                   data.project.status === 'plan_waiting'

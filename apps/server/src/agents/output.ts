@@ -66,6 +66,9 @@ export const planSchema = z.object({
 });
 export type PlanOutput = z.infer<typeof planSchema>;
 
+/** Preplanning only consumes a message; task-shaped fields from a model are deliberately ignored. */
+export const plannerDiscussionSchema = z.object({ message: str(20000) });
+
 /** A chat reply may explain the current plan without proposing a replacement. */
 export const plannerReplySchema = z
   .object({

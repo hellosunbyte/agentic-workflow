@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router';
+import { Link, useLocation } from 'react-router';
 import type { PlannerNotification } from '@control-room/shared';
 import { useResource } from '../lib/live';
 import { BellIcon, CloseIcon } from './icons';
@@ -19,13 +19,21 @@ function readSeen(): Set<string> {
 const label = (kind: PlannerNotification['kind']) =>
   kind === 'question'
     ? 'Your answer is needed'
-    : kind === 'ready'
-      ? 'Plan ready for review'
-      : 'Planning needs attention';
-const target = (notification: PlannerNotification) => `/projects/${notification.projectId}/canvas?planner=1`;
+    : kind === 'discussion'
+      ? 'Your planner has ideas to discuss'
+      : kind === 'ready'
+        ? 'Plan ready for review'
+        : 'Planning needs attention';
+const target = (notification: PlannerNotification) =>
+  notification.kind === 'discussion'
+    ? `/new?project=${notification.projectId}`
+    : `/projects/${notification.projectId}/canvas?planner=1`;
 
 /** All notifications stay actionable in the inbox; dismissing only hides a toast. */
 export function PlannerNotifications() {
+  const location = useLocation();
+  const activeDiscussion =
+    location.pathname === '/new' ? new URLSearchParams(location.search).get('project') : null;
   const { data, error, loading, reload } = useResource<PlannerNotification[]>('/api/planner/notifications');
   const notifications = Array.isArray(data) ? data : [];
   const [open, setOpen] = useState(false);
@@ -49,9 +57,15 @@ export function PlannerNotifications() {
     setToasts((current) => {
       const visible = new Set([...current, ...fresh].map((item) => item.id));
       // The API returns newest first; keep the most recent questions visible.
-      return data.filter((item) => visible.has(item.id)).slice(0, 2);
+      return data
+        .filter(
+          (item) =>
+            visible.has(item.id) &&
+            !((item.kind === 'discussion' || item.kind === 'error') && item.projectId === activeDiscussion),
+        )
+        .slice(0, 2);
     });
-  }, [data]);
+  }, [data, activeDiscussion]);
 
   useEffect(() => {
     if (!open) return;

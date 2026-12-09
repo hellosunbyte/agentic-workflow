@@ -79,6 +79,8 @@ const createProjectBody = z.object({
   baseBranch: z.string().trim().min(1).max(200).optional(),
   settings: settingsPatch.optional(),
   generatePlan: z.boolean().default(true),
+  /** Explore ideas first; explicit Start planning moves out of discussion. */
+  discussFirst: z.boolean().default(false),
   /** Local folder only: `git init` it (or make the first commit) when it has no commits yet. */
   initGit: z.boolean().default(false),
 });
@@ -152,13 +154,17 @@ export async function apiRoutes(app: FastifyInstance, ctx: AppContext) {
   app.get('/api/projects', async () => store.listProjects().map((p) => summary(p.id)));
 
   app.post('/api/projects', async (req, reply) => {
-    const { initGit, ...body } = createProjectBody.parse(req.body);
+    const { initGit, discussFirst, ...body } = createProjectBody.parse(req.body);
+    if (discussFirst && !hooks.discussPlan) return reply.code(501).send({ error: 'Planner not available' });
     const target = isLocalInput(body.repo)
       ? await prepareLocalRepo(body.repo, { baseBranch: body.baseBranch, initGit })
       : { repo: body.repo, baseBranch: body.baseBranch ?? 'main' };
     const project = store.createProject({ ...body, ...target });
     ensureTeam(store, project);
-    if (body.generatePlan && hooks.generatePlan) {
+    if (discussFirst && hooks.discussPlan) {
+      store.updateProject(project.id, { status: 'discussing' });
+      void hooks.discussPlan(project.id);
+    } else if (body.generatePlan && hooks.generatePlan) {
       store.updateProject(project.id, { status: 'planning' });
       void hooks.generatePlan(project.id);
     }
@@ -187,7 +193,7 @@ export async function apiRoutes(app: FastifyInstance, ctx: AppContext) {
     if (!before) return notFound(reply, 'Project');
     const body = updateProjectBody.parse(req.body);
     if (
-      before.status === 'planning' &&
+      ['planning', 'discussing'].includes(before.status) &&
       (body.brief !== undefined || body.repo !== undefined || body.baseBranch !== undefined)
     ) {
       return reply
@@ -234,7 +240,8 @@ export async function apiRoutes(app: FastifyInstance, ctx: AppContext) {
     if (!project) return notFound(reply, 'Project');
     const { content } = planMessageBody.parse(req.body);
     if (!hooks.replyToPlan) return reply.code(501).send({ error: 'Planner not available' });
-    if (project.status === 'planning') return reply.code(409).send({ error: 'The planner is still working' });
+    if (project.status === 'planning' || project.status === 'discussing')
+      return reply.code(409).send({ error: 'The planner is still working' });
     if (project.status === 'active' || project.status === 'done') {
       return reply.code(409).send({ error: 'The plan is already approved' });
     }
@@ -245,7 +252,9 @@ export async function apiRoutes(app: FastifyInstance, ctx: AppContext) {
     }
     // Both writes happen before the first await, reserving a single planner turn per project.
     store.tx(() => {
-      store.updateProject(project.id, { status: 'planning' });
+      store.updateProject(project.id, {
+        status: project.status === 'discussion' ? 'discussing' : 'planning',
+      });
       store.addPlanMessage(project.id, 'user', content);
     });
     void hooks.replyToPlan(project.id);
@@ -315,7 +324,7 @@ export async function apiRoutes(app: FastifyInstance, ctx: AppContext) {
   app.post<{ Params: { id: string } }>('/api/projects/:id/tasks', async (req, reply) => {
     const project = store.getProject(req.params.id);
     if (!project) return notFound(reply, 'Project');
-    if (project.status === 'planning')
+    if (['planning', 'discussion', 'discussing'].includes(project.status))
       return reply.code(409).send({ error: 'Wait for the planner before editing tasks' });
     const body = createTaskBody.parse(req.body);
     const active = project.status === 'active' || project.status === 'done';
@@ -344,7 +353,7 @@ export async function apiRoutes(app: FastifyInstance, ctx: AppContext) {
   app.patch<{ Params: { id: string } }>('/api/tasks/:id', async (req, reply) => {
     const task = store.getTask(req.params.id);
     if (!task) return notFound(reply, 'Task');
-    if (store.getProject(task.projectId)?.status === 'planning')
+    if (['planning', 'discussion', 'discussing'].includes(store.getProject(task.projectId)?.status ?? ''))
       return reply.code(409).send({ error: 'Wait for the planner before editing tasks' });
     if (task.status !== 'draft') return reply.code(409).send({ error: 'Only planned tasks can be edited' });
     return store.updateTask(task.id, editTaskBody.parse(req.body));
@@ -353,7 +362,7 @@ export async function apiRoutes(app: FastifyInstance, ctx: AppContext) {
   app.delete<{ Params: { id: string } }>('/api/tasks/:id', async (req, reply) => {
     const task = store.getTask(req.params.id);
     if (!task) return notFound(reply, 'Task');
-    if (store.getProject(task.projectId)?.status === 'planning')
+    if (['planning', 'discussion', 'discussing'].includes(store.getProject(task.projectId)?.status ?? ''))
       return reply.code(409).send({ error: 'Wait for the planner before editing tasks' });
     if (task.status !== 'draft') return reply.code(409).send({ error: 'Only planned tasks can be removed' });
     store.deleteTask(task.id);

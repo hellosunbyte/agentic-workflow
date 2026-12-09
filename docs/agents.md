@@ -18,10 +18,19 @@ change files.
 
 ## Discussing the draft plan
 
+**Submit** on the new-project page creates a project in a separate discussion phase and opens an
+inline chat. `discussing` means the planner is preparing ideas; `discussion` means the founder can
+respond. This mode is enforced by the server: model replies cannot save tasks or mark a plan ready.
+The founder explicitly selects **Start planning** or **Skip discussion** to enter planning, using
+the saved brief and conversation as context. Skipping a running discussion cancels that turn;
+late output from it cannot replace the new planning state. Failed or interrupted discussions
+return to discussion, and the same project can be resumed after refresh.
+
 The planner can return a clarification request on its first turn or any later turn. That puts the
 project in `plan_waiting`, marks the planner as waiting, and creates an actionable in-app
 notification. No plan approval or regeneration can skip an unresolved question. A founder's reply
-resumes planning; the agent can ask another question or explicitly mark the plan ready.
+resumes planning; the agent can ask another question or explicitly mark the plan ready. Skipping
+the optional initial discussion does not bypass these required planning clarifications.
 
 The conversation begins with a saved snapshot of the project brief. Each turn includes the current
 brief, saved conversation, and actual draft tasks, so manual edits are part of the planner's

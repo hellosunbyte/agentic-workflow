@@ -36,7 +36,8 @@ export function TasksPage() {
   const [adding, setAdding] = useState(false);
   const detailRef = useRef<HTMLElement>(null);
   const { tasks, milestones, agents, project } = detail;
-  const planning = project.status === 'planning';
+  const planning =
+    project.status === 'planning' || project.status === 'discussion' || project.status === 'discussing';
 
   const counts = useMemo(() => {
     const c: Record<string, number> = {};
@@ -99,9 +100,11 @@ export function TasksPage() {
         {visible.length === 0 ? (
           <div className="empty">
             {tasks.length === 0
-              ? project.status === 'plan_waiting'
-                ? 'The planner needs your answer before finishing the plan. Open Planner to reply.'
-                : 'No tasks yet. Open Planner to generate a plan, or add a task.'
+              ? project.status === 'discussion' || project.status === 'discussing'
+                ? 'Discuss the approach with your planner, then start planning to create tasks.'
+                : project.status === 'plan_waiting'
+                  ? 'The planner needs your answer before finishing the plan. Open Planner to reply.'
+                  : 'No tasks yet. Open Planner to generate a plan, or add a task.'
               : `No ${filter.label.toLowerCase()} tasks.`}
           </div>
         ) : (
@@ -161,7 +164,10 @@ function TaskDetail({ task }: { task: Task }) {
   const links = useGitHubLinks(detail.project.repo);
   const [error, setError] = useState<string>();
   const [editing, setEditing] = useState(false);
-  const planning = detail.project.status === 'planning';
+  const planning =
+    detail.project.status === 'planning' ||
+    detail.project.status === 'discussion' ||
+    detail.project.status === 'discussing';
   const assignee = detail.agents.find((a) => a.id === task.assigneeId);
   const deps = task.dependsOn.map((id) => detail.tasks.find((t) => t.id === id)).filter(Boolean) as Task[];
   const decision = detail.decisions.find((d) => d.taskId === task.id && d.status === 'open');
@@ -340,7 +346,10 @@ function TaskDetail({ task }: { task: Task }) {
 
 function EditTask({ task, onDone }: { task: Task; onDone: () => void }) {
   const { detail, reload } = useProject();
-  const planning = detail.project.status === 'planning';
+  const planning =
+    detail.project.status === 'planning' ||
+    detail.project.status === 'discussion' ||
+    detail.project.status === 'discussing';
   const [title, setTitle] = useState(task.title);
   const [body, setBody] = useState(task.body);
   const [criteria, setCriteria] = useState(task.acceptanceCriteria.join('\n'));
@@ -447,7 +456,10 @@ function AddTaskDialog({ onClose, onAdded }: { onClose: () => void; onAdded: (t:
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const active = detail.project.status === 'active' || detail.project.status === 'done';
-  const planning = detail.project.status === 'planning';
+  const planning =
+    detail.project.status === 'planning' ||
+    detail.project.status === 'discussion' ||
+    detail.project.status === 'discussing';
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();

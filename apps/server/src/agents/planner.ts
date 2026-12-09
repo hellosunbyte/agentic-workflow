@@ -2,14 +2,21 @@ import { isLocalRepo } from '@control-room/shared';
 import type { Store } from '../db/store';
 import type { Tracker } from '../github';
 import { planQuestionMessage, planQuestions } from '../services/plan-questions';
-import { parseOutput, plannerReplySchema, type PlanOutput } from './output';
-import { PLANNER_CHAT_SYSTEM, PLANNER_SYSTEM, plannerContext, plannerPrompt } from './prompts';
+import { parseOutput, plannerDiscussionSchema, plannerReplySchema, type PlanOutput } from './output';
+import {
+  PLANNER_CHAT_SYSTEM,
+  PLANNER_DISCUSSION_SYSTEM,
+  PLANNER_SYSTEM,
+  plannerContext,
+  plannerPrompt,
+} from './prompts';
 import type { AgentRunner } from './runner';
 import type { Workspace } from './workspace';
 
 /** Brief → draft plan (milestones + tasks) → your approval → GitHub issues. */
 export class Planner {
   private inFlight = new Set<string>();
+  private discussions = new Map<string, { agentId: string }>();
 
   constructor(
     private store: Store,
@@ -19,11 +26,95 @@ export class Planner {
   ) {}
 
   async generate(projectId: string): Promise<void> {
+    const discussion = this.discussions.get(projectId);
+    if (discussion) {
+      // Invalidate first: even providers that ignore cancellation cannot overwrite the new plan.
+      this.discussions.delete(projectId);
+      this.inFlight.delete(projectId);
+      this.runner.cancel(discussion.agentId);
+    }
     return this.run(projectId, false);
   }
 
   async reply(projectId: string): Promise<void> {
+    const status = this.store.getProject(projectId)?.status;
+    if (status === 'discussion' || status === 'discussing') return this.discuss(projectId);
     return this.run(projectId, true);
+  }
+
+  async discuss(projectId: string): Promise<void> {
+    if (this.inFlight.has(projectId)) return;
+    const project = this.store.getProject(projectId);
+    const planner = project && this.store.listAgents(projectId).find((a) => a.role === 'planner');
+    if (
+      !project ||
+      !planner ||
+      !['draft', 'discussion', 'discussing'].includes(project.status) ||
+      this.store.listTasks(projectId).length ||
+      this.store.isPlanWaiting(projectId)
+    )
+      return;
+    const turn = { agentId: planner.id };
+    this.discussions.set(projectId, turn);
+    this.inFlight.add(projectId);
+    const current = () =>
+      this.discussions.get(projectId) === turn && this.store.getProject(projectId)?.status === 'discussing';
+    this.store.updateProject(projectId, { status: 'discussing' });
+    this.store.addEvent({
+      projectId,
+      agentId: planner.id,
+      type: 'plan.discussion_started',
+      message: `${planner.name} is exploring the brief with you`,
+    });
+    try {
+      const cwd = await this.workspace.sync(project);
+      if (!current()) return;
+      const result = await this.runner.run(planner, {
+        taskId: null,
+        systemPrompt: PLANNER_DISCUSSION_SYSTEM,
+        prompt: [
+          plannerPrompt(project, []),
+          plannerContext([], [], this.store.listPlanMessages(projectId)),
+          'Discuss the project with the founder. Offer ideas, options and trade-offs; do not generate a plan.',
+        ].join('\n\n'),
+        cwd,
+        access: 'read-only',
+        activity: 'Discussing the project brief',
+      });
+      if (!current()) return;
+      const { message } = parseOutput(plannerDiscussionSchema, result.text);
+      // Discussion has no path to savePlan, regardless of a model's status or milestones.
+      this.store.tx(() => {
+        this.store.addPlanMessage(projectId, 'assistant', message);
+        this.store.updateProject(projectId, { status: 'discussion' });
+        this.store.updateAgent(planner.id, {
+          status: 'idle',
+          activity: 'Discuss ideas or start planning when ready',
+          currentTaskId: null,
+        });
+        this.store.addEvent({
+          projectId,
+          agentId: planner.id,
+          type: 'plan.discussed',
+          message,
+        });
+      });
+    } catch (e) {
+      if (!current()) return;
+      this.store.updateProject(projectId, { status: 'discussion' });
+      this.store.updateAgent(planner.id, { status: 'idle', activity: '', currentTaskId: null });
+      this.store.addEvent({
+        projectId,
+        agentId: planner.id,
+        type: 'plan.failed',
+        message: (e as Error).message,
+      });
+    } finally {
+      if (this.discussions.get(projectId) === turn) {
+        this.discussions.delete(projectId);
+        this.inFlight.delete(projectId);
+      }
+    }
   }
 
   private async run(projectId: string, conversation: boolean): Promise<void> {

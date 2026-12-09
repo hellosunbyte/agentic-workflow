@@ -34,8 +34,9 @@ npm run dev
 ```
 
 Open http://127.0.0.1:5173. You get a paused sample project to look around. To watch agents
-work, create a new project: any `owner/name` works in fake mode. End a sentence of the brief with
-`?` to try the planner's clarification flow: answer its notification before the plan is finished.
+work, create a new project: any `owner/name` works in fake mode. **Submit** opens a discussion
+before planning, or choose **Skip discussion** to go straight to the planner. End a sentence of
+the brief with `?` to try the planning clarification flow after you start planning.
 
 ## Use it for real
 
@@ -86,7 +87,11 @@ brief ─▶ planner ─▶ plan (you approve) ─▶ issues labelled `ready`
                     merge gate: your rules ─▶ auto-merge (`done`) or hold for you (`needs-decision`)
 ```
 
-- **Planning conversation.** The planner reads the brief and works toward a plan. When it needs
+- **Discuss first.** Submit your brief to open an inline conversation below it. The planner offers
+  ideas, options, and trade-offs; you can refine the project before any tasks are generated. Choose
+  **Start planning** when ready, or **Skip discussion** to go directly to the planner.
+- **Planning conversation.** After you start planning, the planner reads the brief and discussion
+  and works toward a plan. When it needs
   a decision, it pauses and notifies you. Open the notification, answer in chat, and planning
   resumes. Further questions repeat that cycle until the plan is ready.
 - **Plan approval.** A ready-plan notification opens the conversation and review actions. Nothing
@@ -101,9 +106,20 @@ brief ─▶ planner ─▶ plan (you approve) ─▶ issues labelled `ready`
   decision with options and a recommendation, in the app and on Telegram. Your answer goes back to
   the agent as a note, and work resumes.
 
-### Review and refine a plan
+### Discuss, plan, and review
 
-The planner node shows its progress after you describe a project. If a requirement needs your
+In **New project**, choose a repository and provider, describe the project, then press **Submit**.
+The page scrolls down to the planner conversation, beginning with the saved brief and the agent's
+suggestions. Explore approaches, compare options, or clarify requirements. Submitting the brief
+does not generate tasks, even if the agent's response proposes implementation details.
+
+Choose **Start planning** to turn the brief and discussion into a plan. **Skip discussion** starts
+planning directly and is also available before submitting the brief. Skipping an in-progress
+discussion stops that response before starting planning. The saved discussion remains available
+as context. A submitted discussion can be resumed after refreshing or from the project's resume
+link; it does not create another project.
+
+The planner node shows its progress once planning starts. If a requirement needs your
 input, the node switches to **needs your answer** and an in-app notification shows the question.
 Click it to open the conversation, beginning with your project brief. Reply with your decision;
 the planner continues, asking another question if needed. It cannot produce an approvable plan or

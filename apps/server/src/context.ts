@@ -8,6 +8,7 @@ import type { Bus } from './lib/bus';
  */
 export interface EngineHooks {
   generatePlan?(projectId: string): Promise<void>;
+  discussPlan?(projectId: string): Promise<void>;
   replyToPlan?(projectId: string): Promise<void>;
   approvePlan?(projectId: string): Promise<void>;
   onDecisionAnswered?(decisionId: string): Promise<void>;

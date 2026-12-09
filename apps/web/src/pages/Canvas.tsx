@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, useSearchParams } from 'react-router';
+import { Link, useNavigate, useSearchParams } from 'react-router';
 import {
   Background,
   BackgroundVariant,
@@ -30,11 +30,17 @@ function CanvasInner() {
   const { detail, base } = useProject();
   const [sel, setSel] = useState<string | null>(null);
   const [, setParams] = useSearchParams();
+  const navigate = useNavigate();
+  const discussion = detail.project.status === 'discussion' || detail.project.status === 'discussing';
   const plannerId = detail.agents.find((a) => a.role === 'planner')?.id;
   const plannerWaiting = detail.project.status === 'plan_waiting';
   const pickNode = useCallback(
     (id: string) => {
       if (id === plannerId || (id === 'you' && plannerWaiting)) {
+        if (discussion) {
+          navigate(`/new?project=${detail.project.id}`);
+          return;
+        }
         setParams((before) => {
           const next = new URLSearchParams(before);
           next.set('planner', '1');
@@ -42,7 +48,7 @@ function CanvasInner() {
         });
       } else setSel(id);
     },
-    [plannerId, plannerWaiting, setParams],
+    [plannerId, plannerWaiting, setParams, discussion, navigate, detail.project.id],
   );
   const graph = useMemo(() => buildGraph(detail, base), [detail, base]);
   const flow = useReactFlow();

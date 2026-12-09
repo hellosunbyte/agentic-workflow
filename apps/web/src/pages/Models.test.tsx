@@ -26,6 +26,7 @@ function renderNewProject() {
   ]);
   render(<RouterProvider router={router} />);
   fireEvent.click(screen.getByText(/^Rules and budget/));
+  return router;
 }
 
 function renderSettings() {
@@ -87,18 +88,20 @@ describe('Model selection', () => {
     'creates a project with the selected %s model and effort for all roles',
     async (provider, model, name, effort, level) => {
       const post = vi.spyOn(api, 'post').mockResolvedValue({ id: 'p' });
-      renderNewProject();
+      const router = renderNewProject();
       fireEvent.change(screen.getByLabelText('Project description'), { target: { value: 'Build it' } });
       fireEvent.change(screen.getByLabelText('GitHub repository'), { target: { value: 'me/project' } });
       fireEvent.change(screen.getByRole('combobox', { name: 'Agents run on' }), {
         target: { value: provider },
       });
       selectModel('Model', name, level);
-      fireEvent.click(screen.getByRole('button', { name: 'Generate plan' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
       await waitFor(() =>
         expect(post).toHaveBeenCalledWith(
           '/api/projects',
           expect.objectContaining({
+            generatePlan: false,
+            discussFirst: true,
             settings: expect.objectContaining({
               providers: {
                 planner: { provider, model, effort },
@@ -110,7 +113,8 @@ describe('Model selection', () => {
           }),
         ),
       );
-      expect(await screen.findByText('Plan created')).toBeInTheDocument();
+      await waitFor(() => expect(router.state.location.search).toBe('?project=p'));
+      expect(screen.queryByText('Plan created')).not.toBeInTheDocument();
     },
   );
 

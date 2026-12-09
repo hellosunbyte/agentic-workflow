@@ -40,7 +40,9 @@ export class MockProvider implements AgentProvider {
   private defaultFor(req: AgentRunRequest): string {
     switch (req.role) {
       case 'planner':
-        return mockPlan(req.prompt);
+        return req.systemPrompt.includes('This is discussion only.')
+          ? mockDiscussion(req.prompt)
+          : mockPlan(req.prompt);
       case 'developer':
         return mockDevelop(req);
       case 'qa':
@@ -52,6 +54,23 @@ export class MockProvider implements AgentProvider {
   }
 }
 
+function plannerHistory(prompt: string): Pick<PlanMessage, 'role' | 'content' | 'kind'>[] {
+  const line = /Planner conversation, oldest first:\n([^\n]+)/.exec(prompt)?.[1];
+  return line ? JSON.parse(line) : [];
+}
+
+function mockDiscussion(prompt: string): string {
+  const choice = plannerHistory(prompt)
+    .filter((m) => m.role === 'user' && !m.kind)
+    .at(-1);
+  return JSON.stringify({
+    status: 'discussion',
+    message: choice
+      ? `I will carry this decision into planning: ${choice.content}\n\nWe can keep the first release focused, then expand after feedback. What other trade-offs would you like to explore? Press Start planning when you are ready.`
+      : 'Two possible directions:\n\n1. A focused first release: fewer features, faster feedback and simpler maintenance.\n2. A broader launch: more complete workflows, with extra development and testing time.\n\nI recommend starting with the smallest useful workflow. Which direction fits your goals, and are offline access or external integrations important?',
+  });
+}
+
 function mockPlan(prompt: string): string {
   const brief = /<brief>\n?([\s\S]*?)\n?<\/brief>/.exec(prompt)?.[1] ?? prompt;
   const sentences = brief
@@ -60,10 +79,7 @@ function mockPlan(prompt: string): string {
     .filter((s) => s.length > 8)
     .slice(0, 6);
   const items = sentences.length ? sentences : ['Set up the project', 'Build the first feature'];
-  const historyLine = /Planner conversation, oldest first:\n([^\n]+)/.exec(prompt)?.[1];
-  const history: Pick<PlanMessage, 'role' | 'content' | 'kind'>[] = historyLine
-    ? JSON.parse(historyLine)
-    : [];
+  const history = plannerHistory(prompt);
   const questions = items.filter((s) => s.endsWith('?'));
   const answers = new Map<string, string>();
   let pending: string | undefined;
@@ -80,7 +96,12 @@ function mockPlan(prompt: string): string {
   if (question)
     return JSON.stringify({ status: 'needs_input', message: `Before I finish the plan: ${question}` });
   const latest = history.filter((m) => m.role === 'user' && !m.kind).at(-1);
-  if (!questions.length && latest && /\?$|^(why|how|explain|what)\b/i.test(latest.content)) {
+  if (
+    !questions.length &&
+    latest &&
+    !prompt.includes('Start planning. Ask for clarification') &&
+    /\?$|^(why|how|explain|what)\b/i.test(latest.content)
+  ) {
     return JSON.stringify({
       status: 'discussion',
       message:
@@ -90,10 +111,11 @@ function mockPlan(prompt: string): string {
   const resolved = items.map((item) =>
     answers.has(item) ? `${item.replace(/\?$/, '')}: ${answers.get(item)}` : item,
   );
+  const decisions = history.filter((m) => m.role === 'user' && !m.kind).map((m) => m.content);
   const tasks = resolved.map((s, i) => ({
     key: `t${i + 1}`,
     title: s.length > 70 ? s.slice(0, 67) + '…' : s,
-    body: `Implement: ${s}.`,
+    body: `Implement: ${s}.${decisions.length ? `\n\nDiscussion decisions:\n${decisions.join('\n')}` : ''}`,
     acceptanceCriteria: [`${s} works as described in the brief`, 'Tests cover the change'],
     dependsOn: i > 0 && i % 2 === 0 ? [`t${i}`] : [],
   }));

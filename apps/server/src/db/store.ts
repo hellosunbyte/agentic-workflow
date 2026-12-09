@@ -297,7 +297,7 @@ export class Store {
   listPlannerNotifications(): PlannerNotification[] {
     const notifications: PlannerNotification[] = [];
     for (const project of this.listProjects()) {
-      if (['active', 'done', 'planning'].includes(project.status)) continue;
+      if (['active', 'done', 'planning', 'discussing'].includes(project.status)) continue;
       const waiting = this.isPlanWaiting(project.id);
       const add = (kind: PlannerNotification['kind'], event: AppEvent | null) => {
         if (event)
@@ -314,11 +314,14 @@ export class Store {
         add('question', this.latestPlanEvent(project.id, ['plan.question']));
       if (project.status === 'plan_review' && !waiting)
         add('ready', this.latestPlanEvent(project.id, ['plan.ready']));
+      if (project.status === 'discussion')
+        add('discussion', this.latestPlanEvent(project.id, ['plan.discussed']));
       const latest = this.latestPlanEvent(project.id, [
         'plan.failed',
         'plan.question',
         'plan.ready',
         'plan.replied',
+        'plan.discussed',
       ]);
       if (latest?.type === 'plan.failed') add('error', latest);
     }

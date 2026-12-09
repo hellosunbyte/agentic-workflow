@@ -23,6 +23,17 @@
   overflow: hidden;
 }
 
+.planner-chat-inline {
+  width: 100%;
+  height: min(720px, 85dvh);
+  min-height: 480px;
+  max-height: none;
+}
+
+.planner-chat-inline .planner-thread {
+  min-height: 160px;
+}
+
 .planner-chat-head {
   display: flex;
   align-items: flex-start;

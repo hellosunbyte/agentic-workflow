@@ -91,6 +91,7 @@ export class AgentRunner {
         signal: controller.signal,
         maxBudgetUsd: remaining,
         onProgress: (line) => {
+          if (controller.signal.aborted || this.active.get(agent.id) !== controller) return;
           // Keep the canvas fresh without flooding the event log.
           if (Date.now() - lastProgress < 3000) return;
           lastProgress = Date.now();
@@ -104,6 +105,13 @@ export class AgentRunner {
           });
         },
       });
+      if (controller.signal.aborted) {
+        throw Object.assign(new Error('Agent run cancelled'), {
+          costUsd: result.costUsd,
+          inputTokens: result.inputTokens,
+          outputTokens: result.outputTokens,
+        });
+      }
       this.store.finishRun(run.id, {
         status: 'ok',
         costUsd: result.costUsd,
@@ -117,13 +125,13 @@ export class AgentRunner {
       this.store.finishRun(run.id, {
         status: controller.signal.aborted ? 'cancelled' : 'error',
         costUsd: cost,
-        inputTokens: 0,
-        outputTokens: 0,
+        inputTokens: Number((e as { inputTokens?: number }).inputTokens ?? 0) || 0,
+        outputTokens: Number((e as { outputTokens?: number }).outputTokens ?? 0) || 0,
         summary: (e as Error).message,
       });
       throw e;
     } finally {
-      this.active.delete(agent.id);
+      if (this.active.get(agent.id) === controller) this.active.delete(agent.id);
     }
   }
 }
