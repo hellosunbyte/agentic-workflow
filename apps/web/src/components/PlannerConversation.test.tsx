@@ -69,6 +69,9 @@ function projectDetail(status: ProjectDetail['project']['status'] = 'plan_review
         prNumber: null,
         prUrl: null,
         reviewRounds: 0,
+        qaFailures: 0,
+        approvedReview: null,
+        awaitingCiSince: null,
         notes: [],
         timeline: [],
         createdAt: now,
@@ -134,6 +137,13 @@ async function openChat() {
 }
 
 describe('Planner conversation', () => {
+  it('lets you stop an active planner turn', async () => {
+    banner(projectDetail('planning'));
+    const dialog = await openChat();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Stop planner' }));
+    await waitFor(() => expect(posts).toContainEqual({ url: '/api/projects/p1/plan/stop', body: {} }));
+  });
+
   it('shows publication progress without implying that the planner is writing or accepting edits', async () => {
     banner(projectDetail('publishing'));
     const dialog = await openChat();

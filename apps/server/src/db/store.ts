@@ -92,6 +92,9 @@ const toTask = (r: Row): Task => ({
   prNumber: (r.pr_number as number | null) ?? null,
   prUrl: (r.pr_url as string | null) ?? null,
   reviewRounds: r.review_rounds as number,
+  qaFailures: r.qa_failures as number,
+  approvedReview: json(r.approved_review, null),
+  awaitingCiSince: (r.awaiting_ci_since as string | null) ?? null,
   notes: json(r.notes, []),
   timeline: json(r.timeline, []),
   createdAt: r.created_at as string,
@@ -165,6 +168,19 @@ export class Store {
 
   tx<T>(fn: () => T): T {
     return this.db.transaction(fn)();
+  }
+
+  /** Invalidate live resources without adding routine state writes to the activity log. */
+  private changed(projectId: string, agentId: string | null = null, taskId: string | null = null) {
+    this.bus?.publish({
+      id: 0,
+      projectId,
+      agentId,
+      taskId,
+      type: 'state.changed',
+      message: '',
+      at: nowIso(),
+    });
   }
 
   /* ---------------- projects ---------------- */
@@ -251,12 +267,14 @@ export class Store {
     if (patch.brief !== undefined && patch.brief !== p.brief) {
       this.addPlanMessage(id, 'user', `Project brief updated:\n${patch.brief}`);
     }
+    this.changed(id);
     return this.getProject(id)!;
   }
 
   deleteProject(id: string): void {
     this.db.prepare('DELETE FROM projects WHERE id = ?').run(id);
     this.db.prepare('DELETE FROM events WHERE project_id = ?').run(id);
+    this.changed(id);
   }
 
   /* ---------------- planner conversation ---------------- */
@@ -389,6 +407,7 @@ export class Store {
         'UPDATE agents SET name=?, status=?, focus=?, current_task_id=?, activity=?, status_since=? WHERE id=?',
       )
       .run(next.name, next.status, next.focus, next.currentTaskId, next.activity, since, id);
+    this.changed(a.projectId, id);
     return this.getAgent(id)!;
   }
 
@@ -480,11 +499,15 @@ export class Store {
     const t = this.getTask(id);
     if (!t) throw new Error(`Task ${id} not found`);
     const n = { ...t, ...patch };
+    if (patch.status && patch.status !== 'review') {
+      n.approvedReview = null;
+      n.awaitingCiSince = null;
+    }
     this.db
       .prepare(
         `UPDATE tasks SET milestone_id=?, issue_number=?, title=?, body=?, acceptance_criteria=?, depends_on=?,
          status=?, resume_status=?, assignee_id=?, branch=?, pr_number=?, pr_url=?, review_rounds=?, notes=?,
-         updated_at=? WHERE id=?`,
+         qa_failures=?, approved_review=?, awaiting_ci_since=?, updated_at=? WHERE id=?`,
       )
       .run(
         n.milestoneId,
@@ -501,9 +524,13 @@ export class Store {
         n.prUrl,
         n.reviewRounds,
         JSON.stringify(n.notes),
+        n.qaFailures,
+        n.approvedReview ? JSON.stringify(n.approvedReview) : null,
+        n.awaitingCiSince,
         nowIso(),
         id,
       );
+    this.changed(t.projectId, null, id);
     return this.getTask(id)!;
   }
 
@@ -515,6 +542,7 @@ export class Store {
     this.db
       .prepare('UPDATE tasks SET timeline=?, updated_at=? WHERE id=?')
       .run(JSON.stringify(timeline), nowIso(), id);
+    this.changed(t.projectId, null, id);
     return this.getTask(id)!;
   }
 
@@ -593,6 +621,14 @@ export class Store {
     this.db
       .prepare(`UPDATE decisions SET status='cancelled', answered_at=? WHERE id=? AND status='open'`)
       .run(nowIso(), id);
+  }
+
+  reopenDecision(id: string): void {
+    this.db
+      .prepare(
+        "UPDATE decisions SET status='open', answer=NULL, answered_at=NULL WHERE id=? AND status='answered'",
+      )
+      .run(id);
   }
 
   /* ---------------- runs & costs ---------------- */

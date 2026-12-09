@@ -71,6 +71,7 @@ export class GeminiProvider implements AgentProvider {
         {
           cwd,
           signal: req.signal,
+          killSignal: 'SIGKILL',
           encoding: 'utf8',
           maxBuffer: 16 * 1024 * 1024,
         },

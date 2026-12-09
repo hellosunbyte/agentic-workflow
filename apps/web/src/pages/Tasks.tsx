@@ -303,6 +303,15 @@ function TaskDetail({ task }: { task: Task }) {
       )}
 
       <div className="actions">
+        {task.status === 'draft' && ['active', 'done'].includes(detail.project.status) && (
+          <button
+            type="button"
+            className="btn primary"
+            onClick={() => act(() => api.post(`/api/tasks/${task.id}/publish`))}
+          >
+            Publish task
+          </button>
+        )}
         {task.status === 'draft' && !editing && (
           <>
             <button type="button" className="btn ghost" disabled={planning} onClick={() => setEditing(true)}>
@@ -318,7 +327,7 @@ function TaskDetail({ task }: { task: Task }) {
             </button>
           </>
         )}
-        {(task.status === 'ready' || task.status === 'waiting') && (
+        {['ready', 'waiting', 'coding', 'qa', 'review'].includes(task.status) && (
           <button
             type="button"
             className="btn danger"

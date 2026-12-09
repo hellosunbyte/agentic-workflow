@@ -308,6 +308,29 @@ function PlannerChat({
           'Start with your brief, then shape the plan together.'
         )}
       </div>
+      {pending && ['planning', 'discussing'].includes(project.status) && (
+        <button
+          type="button"
+          className="btn danger sm"
+          disabled={actionBusy}
+          onClick={async () => {
+            setActionBusy(true);
+            setError(undefined);
+            try {
+              await api.post(`/api/projects/${project.id}/plan/stop`);
+              setWaiting(false);
+              await onProjectChange?.();
+              await reload();
+            } catch (e) {
+              setError((e as Error).message);
+            } finally {
+              setActionBusy(false);
+            }
+          }}
+        >
+          Stop planner
+        </button>
+      )}
       {(tasks.length > 0 || project.status === 'draft' || discussion) && (
         <div className="planner-plan-links" aria-label="Plan actions">
           {tasks.length > 0 && (

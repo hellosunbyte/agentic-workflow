@@ -16,6 +16,7 @@ import {
 } from './prompts';
 import { BudgetExceededError, type AgentRunner } from './runner';
 import type { Workspace } from './workspace';
+import { qaRework } from '../workflow/rework';
 
 const MAX_FAILURES = 3;
 
@@ -45,6 +46,11 @@ export class Pipeline {
   /* ------------------------------ developer ------------------------------ */
 
   async develop(agent: Agent, task: Task): Promise<void> {
+    return this.runner.operation(agent, (signal) => this.developTurn(agent, task, signal));
+  }
+
+  private async developTurn(agent: Agent, task: Task, signal: AbortSignal): Promise<void> {
+    signal.throwIfAborted();
     const project = this.store.getProject(task.projectId)!;
     const branch = task.branch ?? this.workspace.branchName(task.issueNumber, task.title);
     const started = new Date().toISOString();
@@ -71,7 +77,9 @@ export class Pipeline {
 
     let dir: string | null = null;
     try {
+      signal.throwIfAborted();
       dir = await this.workspace.worktree(project, branch);
+      signal.throwIfAborted();
       if (task.prNumber && (await this.workspace.mergeBase(dir, project.baseBranch)) === 'conflict') {
         task = this.store.updateTask(task.id, {
           notes: [
@@ -81,6 +89,7 @@ export class Pipeline {
         });
       }
       await this.setup(project, dir, agent);
+      signal.throwIfAborted();
       const deps = task.dependsOn.map((id) => this.store.getTask(id)).filter((t): t is Task => Boolean(t));
       const result = await this.runner.run(agent, {
         taskId: task.id,
@@ -91,12 +100,14 @@ export class Pipeline {
         activity: `${ref(task)} ${task.title}`,
       });
       const out = parseOutput(developerSchema, result.text);
+      signal.throwIfAborted();
 
       if (out.status === 'needs_decision') {
         // Keep the work so far, ask, and move on to other work.
         await this.workspace
           .commitAndPush(project, dir, branch, `WIP #${task.issueNumber}: ${task.title}`)
           .catch(() => false);
+        signal.throwIfAborted();
         this.store.addTimeline(task.id, 'Coding', `${agent.name} paused: needs your decision`);
         await this.tracker.setStatus(task.id, 'waiting', { resumeStatus: 'ready' });
         this.store.createDecision({
@@ -128,7 +139,8 @@ export class Pipeline {
         branch,
         `${task.title} (#${task.issueNumber})\n\n${out.summary}`.trim(),
       );
-      if (!pushed && !task.prNumber) {
+      signal.throwIfAborted();
+      if (!pushed) {
         this.ask(
           project,
           task,
@@ -147,6 +159,7 @@ export class Pipeline {
       let pr = task.prNumber
         ? { number: task.prNumber, url: task.prUrl ?? '' }
         : await this.github.findPullRequest(project.repo, branch);
+      signal.throwIfAborted();
       if (!pr) {
         pr = await this.github.createPullRequest(project.repo, {
           head: branch,
@@ -154,6 +167,8 @@ export class Pipeline {
           title: task.title,
           body: `Closes #${task.issueNumber}\n\n${out.summary}\n\n---\n_Opened by ${agent.name} (Control Room)._`,
         });
+        this.store.updateTask(task.id, { prNumber: pr.number, prUrl: pr.url });
+        signal.throwIfAborted();
         this.store.addEvent({
           projectId: project.id,
           agentId: agent.id,
@@ -172,6 +187,7 @@ export class Pipeline {
         });
       }
       this.store.updateTask(task.id, { prNumber: pr.number, prUrl: pr.url });
+      signal.throwIfAborted();
       this.store.addTimeline(task.id, 'Coding', `Coded in ${duration(started, new Date().toISOString())}`);
       await this.tracker.setStatus(task.id, 'qa');
       this.failures.delete(task.id);
@@ -186,6 +202,11 @@ export class Pipeline {
   /* --------------------------------- QA ---------------------------------- */
 
   async test(agent: Agent, task: Task): Promise<void> {
+    return this.runner.operation(agent, (signal) => this.testTurn(agent, task, signal));
+  }
+
+  private async testTurn(agent: Agent, task: Task, signal: AbortSignal): Promise<void> {
+    signal.throwIfAborted();
     const project = this.store.getProject(task.projectId)!;
     this.store.updateAgent(agent.id, {
       status: 'working',
@@ -196,16 +217,20 @@ export class Pipeline {
     let dir: string | null = null;
     try {
       dir = await this.workspace.worktree(project, task.branch!);
+      signal.throwIfAborted();
       await this.setup(project, dir, agent);
+      signal.throwIfAborted();
 
       const checks = task.prNumber ? await this.github.getChecks(project.repo, task.prNumber) : null;
+      signal.throwIfAborted();
       let testOutput: string | null = null;
       let testsFailed = false;
       if (project.settings.testCommand) {
         this.store.updateAgent(agent.id, {
           activity: `Testing ${ref(task)} · running ${project.settings.testCommand}`,
         });
-        const r = await runCommand(project.settings.testCommand, dir);
+        const r = await runCommand(project.settings.testCommand, dir, { signal });
+        signal.throwIfAborted();
         testsFailed = r.code !== 0;
         testOutput = `$ ${project.settings.testCommand}\n${r.output}\n[exit ${r.timedOut ? 'timeout' : r.code}]`;
       }
@@ -219,6 +244,7 @@ export class Pipeline {
         activity: `Testing ${ref(task)}`,
       });
       const out = parseOutput(qaSchema, result.text);
+      signal.throwIfAborted();
       const ciFailed = checks?.state === 'failure';
       const pass = out.result === 'pass' && !testsFailed && !ciFailed;
       const why = [
@@ -232,6 +258,7 @@ export class Pipeline {
         `**QA (${agent.name}): ${pass ? 'passed' : 'failed'}**\n\n${out.report}${why.length && !pass ? `\n\n${why.join('\n')}` : ''}`,
         true,
       );
+      signal.throwIfAborted();
       if (pass) {
         this.store.addTimeline(task.id, 'QA tests', `${agent.name}: passed`);
         this.store.addEvent({
@@ -251,11 +278,7 @@ export class Pipeline {
           type: 'qa.failed',
           message: `${ref(task)} failed QA: ${why.join('; ').slice(0, 160)}`,
         });
-        const t = this.store.getTask(task.id)!;
-        this.store.updateTask(task.id, {
-          notes: [...t.notes, `QA failed: ${why.join('\n')}`.slice(0, 4000)],
-        });
-        await this.tracker.setStatus(task.id, 'ready');
+        await qaRework(this.store, this.tracker, task, `QA failed: ${why.join('\n')}`);
       }
       this.failures.delete(`qa:${task.id}`);
       this.free(agent);
@@ -269,6 +292,11 @@ export class Pipeline {
   /* ------------------------------- reviewer ------------------------------- */
 
   async review(agent: Agent, task: Task): Promise<void> {
+    return this.runner.operation(agent, (signal) => this.reviewTurn(agent, task, signal));
+  }
+
+  private async reviewTurn(agent: Agent, task: Task, signal: AbortSignal): Promise<void> {
+    signal.throwIfAborted();
     const project = this.store.getProject(task.projectId)!;
     this.store.updateAgent(agent.id, {
       status: 'working',
@@ -279,7 +307,9 @@ export class Pipeline {
     let dir: string | null = null;
     try {
       dir = await this.workspace.worktree(project, task.branch!);
+      signal.throwIfAborted();
       const diff = await this.workspace.diff(dir, project.baseBranch);
+      signal.throwIfAborted();
       const lastPrSummary = this.store
         .listRuns(project.id, 50)
         .find((r) => r.taskId === task.id && r.role === 'developer' && r.status === 'ok');
@@ -292,6 +322,7 @@ export class Pipeline {
         activity: `Reviewing ${ref(task)}`,
       });
       const out = parseOutput(reviewSchema, result.text);
+      signal.throwIfAborted();
       await this.tracker.comment(
         task.id,
         `**Review (${agent.name}): ${out.verdict === 'approve' ? 'approved' : 'changes requested'}**\n\n${out.summary}${out.comments.length ? '\n\n' + out.comments.map((c) => `- ${c}`).join('\n') : ''}`,
@@ -299,6 +330,7 @@ export class Pipeline {
       );
       this.failures.delete(`review:${task.id}`);
       this.free(agent);
+      signal.throwIfAborted();
 
       if (out.verdict === 'approve') {
         this.store.addTimeline(task.id, 'Review', `${agent.name} approved`);
@@ -347,9 +379,12 @@ export class Pipeline {
   /* -------------------------------- helpers -------------------------------- */
 
   private async setup(project: Project, dir: string, agent: Agent) {
+    const signal = this.runner.signal(agent.id);
+    signal?.throwIfAborted();
     if (!project.settings.setupCommand) return;
     this.store.updateAgent(agent.id, { activity: `Setting up · ${project.settings.setupCommand}` });
-    const r = await runCommand(project.settings.setupCommand, dir);
+    const r = await runCommand(project.settings.setupCommand, dir, { signal });
+    signal?.throwIfAborted();
     if (r.code !== 0)
       throw new Error(`Setup command failed (${project.settings.setupCommand}):\n${r.output.slice(-1500)}`);
   }
@@ -388,10 +423,12 @@ export class Pipeline {
 
   /** Puts the task back in its queue; after repeated failures, asks you what to do. */
   private async fail(agent: Agent, task: Task, back: Task['status'], e: unknown, key = task.id) {
-    const project = this.store.getProject(task.projectId)!;
+    const project = this.store.getProject(task.projectId);
+    if (!project || !this.store.getTask(task.id)) return;
     const msg = (e as Error).message.slice(0, 1500);
     const cancelled = /abort/i.test(msg) || (e as Error).name === 'AbortError';
     this.free(agent);
+    if (this.store.getTask(task.id)!.status === 'cancelled') return;
     if (cancelled) {
       await this.tracker.setStatus(task.id, back);
       return;

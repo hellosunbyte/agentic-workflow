@@ -24,46 +24,99 @@ export function createEngine(
   const runner = new AgentRunner(store, providers, config);
   const planner = new Planner(store, runner, workspace, tracker);
   const pipeline = new Pipeline(store, runner, workspace, tracker, github);
-  const gate = new MergeGate(store, github, tracker);
+  const gate = new MergeGate(store, github, tracker, config.CI_WAIT_TIMEOUT_MS);
   pipeline.onApproved = (task, review) => gate.handle(task, review);
   const decisions = new DecisionHandler(store, tracker, github, gate);
   const dispatcher = new Dispatcher(store, runner, pipeline, gate, config.DISPATCH_INTERVAL_MS);
+  const deleting = new Set<string>();
+  const actions = new Map<string, Set<Promise<unknown>>>();
+  const track = <T>(projectId: string, action: () => Promise<T>): Promise<T> => {
+    const pending = action();
+    const projectActions = actions.get(projectId) ?? new Set<Promise<unknown>>();
+    actions.set(projectId, projectActions);
+    projectActions.add(pending);
+    const finish = () => {
+      projectActions.delete(pending);
+      if (!projectActions.size) actions.delete(projectId);
+    };
+    void pending.then(finish, finish);
+    return pending;
+  };
 
   const hooks: EngineHooks = {
-    generatePlan: (projectId) => planner.generate(projectId),
-    discussPlan: (projectId) => planner.discuss(projectId),
-    replyToPlan: (projectId) => planner.reply(projectId),
-    approvePlan: async (projectId) => {
-      await planner.approve(projectId);
-      dispatcher.kick();
-    },
-    onDecisionAnswered: async (decisionId) => {
-      await decisions.apply(decisionId);
-      dispatcher.kick();
-    },
+    generatePlan: (projectId) => track(projectId, () => planner.generate(projectId)),
+    discussPlan: (projectId) => track(projectId, () => planner.discuss(projectId)),
+    replyToPlan: (projectId) => track(projectId, () => planner.reply(projectId)),
+    approvePlan: (projectId) =>
+      track(projectId, async () => {
+        await planner.approve(projectId);
+        dispatcher.kick();
+      }),
+    onDecisionAnswered: (decisionId) =>
+      track(store.getDecision(decisionId)!.projectId, async () => {
+        await decisions.apply(decisionId);
+        dispatcher.kick();
+      }),
     onProjectResumed: () => dispatcher.kick(),
-    createIssueForTask: (taskId) => tracker.publishTask(taskId),
-    cancelTask: async (taskId) => {
-      const task = store.getTask(taskId)!;
-      const project = store.getProject(task.projectId)!;
-      for (const d of store.listDecisions({ projectId: project.id, status: 'open' })) {
-        if (d.taskId === task.id) store.cancelDecision(d.id);
+    createIssueForTask: (taskId) =>
+      track(store.getTask(taskId)!.projectId, () => tracker.publishTask(taskId)),
+    isProjectDeleting: (projectId) => deleting.has(projectId),
+    deleteProject: async (projectId) => {
+      deleting.add(projectId);
+      store.updateProject(projectId, { running: false });
+      try {
+        runner.cancelProject(projectId);
+        await dispatcher.cancelProject(projectId);
+        await runner.waitProject(projectId);
+        await Promise.allSettled([...(actions.get(projectId) ?? [])]);
+        await workspace.removeProject(projectId);
+        store.deleteProject(projectId);
+      } finally {
+        if (store.getProject(projectId)) store.updateProject(projectId, { running: false });
+        deleting.delete(projectId);
+        dispatcher.releaseProject(projectId);
       }
-      for (const a of store.listAgents(project.id)) {
-        if (a.currentTaskId === task.id && a.status === 'waiting') {
-          store.updateAgent(a.id, { status: 'idle', currentTaskId: null, activity: '' });
-        }
-      }
-      if (task.prNumber) await github.closePullRequest(project.repo, task.prNumber).catch(() => undefined);
-      await tracker.setStatus(task.id, 'cancelled', { resumeStatus: null });
-      store.addEvent({
-        projectId: project.id,
-        taskId: task.id,
-        type: 'task.cancelled',
-        message: `You cancelled ${task.title}`,
-      });
-      dispatcher.kick();
     },
+    stopPlanner: async (projectId) => {
+      const agent = store.listAgents(projectId).find((a) => a.role === 'planner');
+      if (agent) {
+        runner.cancel(agent.id);
+        await runner.wait(agent.id);
+      }
+    },
+    cancelTask: (taskId) =>
+      track(store.getTask(taskId)!.projectId, async () => {
+        const task = store.getTask(taskId)!;
+        const project = store.getProject(task.projectId)!;
+        // Reserve cancellation before awaiting cleanup, so the dispatcher cannot restart this task.
+        store.updateTask(task.id, { status: 'cancelled', resumeStatus: null });
+        const activeAgents = store.listAgents(project.id).filter((a) => a.currentTaskId === task.id);
+        for (const agent of activeAgents) runner.cancel(agent.id);
+        await dispatcher.cancelTask(task.id);
+        await Promise.all(activeAgents.map((a) => runner.wait(a.id)));
+        await gate.wait(task.id);
+        // An already-sent merge request can complete while cancellation is waiting.
+        if (store.getTask(task.id)?.status === 'done') return;
+        for (const d of store.listDecisions({ projectId: project.id, status: 'open' })) {
+          if (d.taskId === task.id) store.cancelDecision(d.id);
+        }
+        for (const a of store.listAgents(project.id)) {
+          if (a.currentTaskId === task.id && a.status === 'waiting') {
+            store.updateAgent(a.id, { status: 'idle', currentTaskId: null, activity: '' });
+          }
+        }
+        const fresh = store.getTask(task.id)!;
+        if (fresh.prNumber)
+          await github.closePullRequest(project.repo, fresh.prNumber).catch(() => undefined);
+        await tracker.setStatus(task.id, 'cancelled', { resumeStatus: null });
+        store.addEvent({
+          projectId: project.id,
+          taskId: task.id,
+          type: 'task.cancelled',
+          message: `You cancelled ${task.title}`,
+        });
+        dispatcher.kick();
+      }),
   };
 
   return {
@@ -82,6 +135,7 @@ export function createEngine(
     },
     async stop() {
       await dispatcher.stop();
+      for (const project of store.listProjects()) await runner.waitProject(project.id);
     },
   };
 }

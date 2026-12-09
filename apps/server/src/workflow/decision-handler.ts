@@ -52,7 +52,7 @@ export class DecisionHandler {
         withNote(text);
         await this.tracker.comment(task.id, `**Decision:** ${option.label}${note ? `\n\n${note}` : ''}`);
         const back = task.resumeStatus && task.resumeStatus !== 'waiting' ? task.resumeStatus : 'ready';
-        await this.tracker.setStatus(task.id, back, { resumeStatus: null });
+        await this.tracker.setStatus(task.id, back, { resumeStatus: null, qaFailures: 0 });
         return;
       }
       case 'merge': {
@@ -66,7 +66,11 @@ export class DecisionHandler {
           `**Changes requested by the founder**${note ? `\n\n${note}` : ''}`,
           true,
         );
-        await this.tracker.setStatus(task.id, 'ready', { resumeStatus: null, reviewRounds: 0 });
+        await this.tracker.setStatus(task.id, 'ready', {
+          resumeStatus: null,
+          reviewRounds: 0,
+          qaFailures: 0,
+        });
         return;
       }
       case 'close_pr':

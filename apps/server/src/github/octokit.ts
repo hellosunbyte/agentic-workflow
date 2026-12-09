@@ -113,10 +113,20 @@ export class OctokitGitHub implements GitHubClient {
         merge_method: 'squash',
         commit_title: title,
       });
-      return { merged: data.merged, message: data.message };
+      if (data.merged) return { merged: true, message: data.message };
+      return this.mergeFailure(repo, pr, data.message);
     } catch (e) {
-      return { merged: false, message: (e as Error).message };
+      const status = (e as { status?: number }).status;
+      return this.mergeFailure(repo, pr, (e as Error).message, status === 405 || status === 409);
     }
+  }
+
+  private async mergeFailure(repo: string, pr: number, message: string, mayConflict = true) {
+    if (!mayConflict) return { merged: false, message, needsYou: true };
+    // Only confirmed conflicts are useful developer work; protection, auth and API failures need you.
+    const pull = await this.octokit.pulls.get({ ...parseRepo(repo), pull_number: pr }).catch(() => null);
+    const conflict = pull?.data.mergeable === false && pull.data.mergeable_state === 'dirty';
+    return { merged: false, message, needsYou: !conflict };
   }
 
   async closePullRequest(repo: string, pr: number) {

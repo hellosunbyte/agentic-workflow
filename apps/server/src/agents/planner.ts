@@ -43,6 +43,12 @@ export class Planner {
   }
 
   async discuss(projectId: string): Promise<void> {
+    const planner = this.store.listAgents(projectId).find((a) => a.role === 'planner');
+    if (!planner) return;
+    return this.runner.operation(planner, (signal) => this.discussTurn(projectId, signal));
+  }
+
+  private async discussTurn(projectId: string, signal: AbortSignal): Promise<void> {
     if (this.inFlight.has(projectId)) return;
     const project = this.store.getProject(projectId);
     const planner = project && this.store.listAgents(projectId).find((a) => a.role === 'planner');
@@ -68,6 +74,7 @@ export class Planner {
     });
     try {
       const cwd = await this.workspace.sync(project);
+      signal.throwIfAborted();
       if (!current()) return;
       const result = await this.runner.run(planner, {
         taskId: null,
@@ -118,6 +125,12 @@ export class Planner {
   }
 
   private async run(projectId: string, conversation: boolean): Promise<void> {
+    const planner = this.store.listAgents(projectId).find((a) => a.role === 'planner');
+    if (!planner) return;
+    return this.runner.operation(planner, (signal) => this.planTurn(projectId, conversation, signal));
+  }
+
+  private async planTurn(projectId: string, conversation: boolean, signal: AbortSignal): Promise<void> {
     if (this.inFlight.has(projectId)) return;
     this.inFlight.add(projectId);
     const project = this.store.getProject(projectId);
@@ -147,6 +160,7 @@ export class Planner {
 
     try {
       const cwd = await this.workspace.sync(project);
+      signal.throwIfAborted();
       const result = await this.runner.run(planner, {
         taskId: null,
         systemPrompt: conversation ? PLANNER_CHAT_SYSTEM : PLANNER_SYSTEM,
