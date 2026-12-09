@@ -170,6 +170,19 @@ export class Store {
     return this.db.transaction(fn)();
   }
 
+  /** Invalidate live resources without adding routine state writes to the activity log. */
+  private changed(projectId: string, agentId: string | null = null, taskId: string | null = null) {
+    this.bus?.publish({
+      id: 0,
+      projectId,
+      agentId,
+      taskId,
+      type: 'state.changed',
+      message: '',
+      at: nowIso(),
+    });
+  }
+
   /* ---------------- projects ---------------- */
 
   createProject(input: {
@@ -254,12 +267,14 @@ export class Store {
     if (patch.brief !== undefined && patch.brief !== p.brief) {
       this.addPlanMessage(id, 'user', `Project brief updated:\n${patch.brief}`);
     }
+    this.changed(id);
     return this.getProject(id)!;
   }
 
   deleteProject(id: string): void {
     this.db.prepare('DELETE FROM projects WHERE id = ?').run(id);
     this.db.prepare('DELETE FROM events WHERE project_id = ?').run(id);
+    this.changed(id);
   }
 
   /* ---------------- planner conversation ---------------- */
@@ -392,6 +407,7 @@ export class Store {
         'UPDATE agents SET name=?, status=?, focus=?, current_task_id=?, activity=?, status_since=? WHERE id=?',
       )
       .run(next.name, next.status, next.focus, next.currentTaskId, next.activity, since, id);
+    this.changed(a.projectId, id);
     return this.getAgent(id)!;
   }
 
@@ -514,6 +530,7 @@ export class Store {
         nowIso(),
         id,
       );
+    this.changed(t.projectId, null, id);
     return this.getTask(id)!;
   }
 
@@ -525,6 +542,7 @@ export class Store {
     this.db
       .prepare('UPDATE tasks SET timeline=?, updated_at=? WHERE id=?')
       .run(JSON.stringify(timeline), nowIso(), id);
+    this.changed(t.projectId, null, id);
     return this.getTask(id)!;
   }
 
