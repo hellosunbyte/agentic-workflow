@@ -329,14 +329,30 @@ export async function apiRoutes(app: FastifyInstance, ctx: AppContext) {
       return reply.code(409).send({ error: 'Wait for the planner before editing tasks' });
     const body = createTaskBody.parse(req.body);
     const active = project.status === 'active' || project.status === 'done';
-    const task = store.createTask({ projectId: project.id, ...body, status: active ? 'ready' : 'draft' });
+    if (active && !hooks.createIssueForTask) return reply.code(501).send({ error: 'Not available' });
+    const task = store.createTask({ projectId: project.id, ...body, status: 'draft' });
     store.addEvent({
       projectId: project.id,
       taskId: task.id,
       type: 'task.created',
       message: `You added a task: ${task.title}`,
     });
-    if (active && hooks.createIssueForTask) await hooks.createIssueForTask(task.id);
+    if (active && hooks.createIssueForTask) {
+      try {
+        await hooks.createIssueForTask(task.id);
+        store.updateTask(task.id, { status: 'ready' });
+      } catch (error) {
+        store.addEvent({
+          projectId: project.id,
+          taskId: task.id,
+          type: 'task.publish_failed',
+          message: `Could not publish task: ${(error as Error).message}`,
+        });
+        return reply
+          .code(502)
+          .send({ error: 'Task saved as planned. Retry publishing it from the task details.' });
+      }
+    }
     if (project.status === 'done') {
       // A finished project wakes up for new work.
       store.updateProject(project.id, { status: 'active', running: true });
@@ -348,6 +364,20 @@ export async function apiRoutes(app: FastifyInstance, ctx: AppContext) {
   app.get<{ Params: { id: string } }>('/api/tasks/:id', async (req, reply) => {
     const task = store.getTask(req.params.id);
     return task ?? notFound(reply, 'Task');
+  });
+
+  app.post<{ Params: { id: string } }>('/api/tasks/:id/publish', async (req, reply) => {
+    const task = store.getTask(req.params.id);
+    if (!task) return notFound(reply, 'Task');
+    const project = store.getProject(task.projectId)!;
+    if (task.status !== 'draft' || !['active', 'done'].includes(project.status))
+      return reply.code(409).send({ error: 'Only planned tasks in an approved project can be published' });
+    if (!hooks.createIssueForTask) return reply.code(501).send({ error: 'Not available' });
+    await hooks.createIssueForTask(task.id);
+    store.updateTask(task.id, { status: 'ready' });
+    if (project.status === 'done') store.updateProject(project.id, { status: 'active', running: true });
+    hooks.onProjectResumed?.(project.id);
+    return store.getTask(task.id);
   });
 
   // Plan review: edit or drop tasks before they become GitHub issues.

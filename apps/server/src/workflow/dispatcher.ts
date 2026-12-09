@@ -94,7 +94,15 @@ export class Dispatcher {
         }
       }
       for (const t of this.store.listTasks(p.id)) {
-        if (t.status === 'coding') this.store.updateTask(t.id, { status: 'ready' });
+        if ((t.status === 'ready' || t.status === 'coding') && t.issueNumber === null) {
+          this.store.updateTask(t.id, { status: 'draft' });
+          this.store.addEvent({
+            projectId: p.id,
+            taskId: t.id,
+            type: 'task.publish_failed',
+            message: `${t.title} has no issue. Publish the planned task to queue it again.`,
+          });
+        } else if (t.status === 'coding') this.store.updateTask(t.id, { status: 'ready' });
       }
     }
   }
@@ -177,6 +185,7 @@ export class Dispatcher {
       .filter(
         (t) =>
           t.status === 'ready' &&
+          t.issueNumber !== null &&
           !this.busyTasks.has(t.id) &&
           t.dependsOn.every(
             (d) => byId.get(d)?.status === 'done' || byId.get(d)?.status === 'cancelled' || !byId.has(d),

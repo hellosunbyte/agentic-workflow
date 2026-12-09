@@ -54,6 +54,13 @@ async function setup(
 }
 
 describe('Dispatcher', () => {
+  it('recovers legacy queued tasks without issues as planned tasks that can be published', async () => {
+    const s = await setup();
+    const task = s.store.createTask({ projectId: s.project.id, title: 'Unpublished', status: 'ready' });
+    s.engine.dispatcher.recover();
+    expect(s.store.getTask(task.id)!.status).toBe('draft');
+  });
+
   it('finishes a project when every task was cancelled', async () => {
     const s = await setup();
     for (const t of s.store.listTasks(s.project.id)) s.store.updateTask(t.id, { status: 'cancelled' });
