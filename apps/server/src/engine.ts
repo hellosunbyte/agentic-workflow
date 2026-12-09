@@ -31,6 +31,8 @@ export function createEngine(
 
   const hooks: EngineHooks = {
     generatePlan: (projectId) => planner.generate(projectId),
+    discussPlan: (projectId) => planner.discuss(projectId),
+    replyToPlan: (projectId) => planner.reply(projectId),
     approvePlan: async (projectId) => {
       await planner.approve(projectId);
       dispatcher.kick();

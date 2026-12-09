@@ -7,6 +7,8 @@ import {
   type AppSettings,
   type Decision,
   type Milestone,
+  type PlanMessage,
+  type PlannerNotification,
   type Project,
   type ProjectSettings,
   type ProjectSettingsPatch,
@@ -194,6 +196,11 @@ export class Store {
         now,
       );
     this.addEvent({ projectId: id, type: 'project.created', message: `Project created: ${input.name}` });
+    this.db
+      .prepare(
+        "INSERT INTO plan_messages (id, project_id, role, content, created_at, kind) VALUES (?, ?, 'user', ?, ?, 'brief')",
+      )
+      .run(`brief_${id}`, id, input.brief, now);
     return this.getProject(id)!;
   }
 
@@ -241,12 +248,97 @@ export class Store {
         now,
         id,
       );
+    if (patch.brief !== undefined && patch.brief !== p.brief) {
+      this.addPlanMessage(id, 'user', `Project brief updated:\n${patch.brief}`);
+    }
     return this.getProject(id)!;
   }
 
   deleteProject(id: string): void {
     this.db.prepare('DELETE FROM projects WHERE id = ?').run(id);
     this.db.prepare('DELETE FROM events WHERE project_id = ?').run(id);
+  }
+
+  /* ---------------- planner conversation ---------------- */
+
+  listPlanMessages(projectId: string): PlanMessage[] {
+    const rows = this.db
+      .prepare(
+        "SELECT * FROM plan_messages WHERE project_id = ? ORDER BY CASE kind WHEN 'brief' THEN 0 ELSE 1 END, sequence",
+      )
+      .all(projectId) as Row[];
+    return rows.map((r) => ({
+      id: r.id as string,
+      projectId: r.project_id as string,
+      role: r.role as PlanMessage['role'],
+      content: r.content as string,
+      createdAt: r.created_at as string,
+      ...(r.kind === 'brief' ? { kind: 'brief' as const } : {}),
+    }));
+  }
+
+  /** A question remains unresolved through answers, failed turns and server restarts until ready. */
+  isPlanWaiting(projectId: string): boolean {
+    return (
+      this.latestPlanEvent(projectId, ['plan.question', 'plan.ready', 'plan.approved'])?.type ===
+      'plan.question'
+    );
+  }
+
+  latestPlanEvent(projectId: string, types: string[]): AppEvent | null {
+    const row = this.db
+      .prepare(
+        `SELECT * FROM events WHERE project_id = ? AND type IN (${types.map(() => '?').join(',')}) ORDER BY id DESC LIMIT 1`,
+      )
+      .get(projectId, ...types) as Row | undefined;
+    return row ? toEvent(row) : null;
+  }
+
+  listPlannerNotifications(): PlannerNotification[] {
+    const notifications: PlannerNotification[] = [];
+    for (const project of this.listProjects()) {
+      if (['active', 'done', 'planning', 'discussing', 'publishing'].includes(project.status)) continue;
+      const waiting = this.isPlanWaiting(project.id);
+      const add = (kind: PlannerNotification['kind'], event: AppEvent | null) => {
+        if (event)
+          notifications.push({
+            id: `plan-${kind}-${event.id}`,
+            projectId: project.id,
+            projectName: project.name,
+            kind,
+            message: event.message,
+            createdAt: event.at,
+          });
+      };
+      if (project.status === 'plan_waiting' || waiting)
+        add('question', this.latestPlanEvent(project.id, ['plan.question']));
+      if (project.status === 'plan_review' && !waiting)
+        add('ready', this.latestPlanEvent(project.id, ['plan.ready']));
+      if (project.status === 'discussion')
+        add('discussion', this.latestPlanEvent(project.id, ['plan.discussed']));
+      const latest = this.latestPlanEvent(project.id, [
+        'plan.failed',
+        'plan.question',
+        'plan.ready',
+        'plan.replied',
+        'plan.discussed',
+      ]);
+      if (latest?.type === 'plan.failed') add('error', latest);
+    }
+    return notifications.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+
+  addPlanMessage(projectId: string, role: PlanMessage['role'], content: string): PlanMessage {
+    const message: PlanMessage = { id: newId('msg'), projectId, role, content, createdAt: nowIso() };
+    this.db
+      .prepare('INSERT INTO plan_messages (id, project_id, role, content, created_at) VALUES (?, ?, ?, ?, ?)')
+      .run(message.id, projectId, role, content, message.createdAt);
+    this.addEvent({
+      projectId,
+      type: 'plan.message',
+      message: role === 'user' ? 'You sent a message to the planner' : 'The planner replied',
+    });
+    return message;
   }
 
   /* ---------------- agents ---------------- */

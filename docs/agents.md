@@ -16,6 +16,46 @@ The platform, not the agent, does the git and GitHub work: it creates the worktr
 opens the pull request, comments results on the PR and moves the issue's status label. Agents only
 change files.
 
+## Discussing the draft plan
+
+**Submit** on the new-project page creates a project in a separate discussion phase and opens an
+inline chat. `discussing` means the planner is preparing ideas; `discussion` means the founder can
+respond. This mode is enforced by the server: model replies cannot save tasks or mark a plan ready.
+The founder explicitly selects **Start planning** or **Skip discussion** to enter planning, using
+the saved brief and conversation as context. Skipping a running discussion cancels that turn;
+late output from it cannot replace the new planning state. Failed or interrupted discussions
+return to discussion, and the same project can be resumed after refresh.
+
+The planner can return a clarification request on its first turn or any later turn. That puts the
+project in `plan_waiting`, marks the planner as waiting, and creates an actionable in-app
+notification. No plan approval or regeneration can skip an unresolved question. A founder's reply
+resumes planning; the agent can ask another question or explicitly mark the plan ready. Skipping
+the optional initial discussion does not bypass these required planning clarifications.
+
+The conversation begins with a saved snapshot of the project brief. Each turn includes the current
+brief, saved conversation, and actual draft tasks, so manual edits are part of the planner's
+context. The planner can discuss an already-ready plan without changing tasks, or return a revised
+plan for review. Failed turns keep the draft, and failures or restarts preserve unresolved
+questions. Messages and question/readiness events are stored in the project database.
+Saved task titles ending in `?` do not block approval: question detection applies only to new
+planner-generated titles. Manual edits and planner revisions share task limits (20,000 characters
+per body and 30 acceptance criteria), so a valid edit can be preserved in a revised plan.
+
+The project header's **Planner** button, planner node, and notification inbox open the same
+conversation. Ready-plan notifications expose review, Markdown download, and explicit approval
+inside that conversation instead of a banner over the canvas. Dismissing a toast does not remove a
+pending question or ready plan from the inbox.
+
+Plan generation and chat reserve the planning state while a model is working. Draft task edits
+and approval wait until that turn finishes, preventing a revision from replacing concurrent edits.
+No issues are published and no developers start until the founder approves the plan.
+Approval uses a separate `publishing` phase with task edits and chat locked until publishing
+finishes. If the server restarts, approval returns to review with a retry message; already
+published tasks are preserved and the remaining tasks can be published by approving again.
+
+The Markdown download is generated from the stored milestones and tasks, including acceptance
+criteria and dependencies, so it reflects manual edits as well as planner revisions.
+
 ## Where the work lands: GitHub or a local folder
 
 A project's repository is either a GitHub `owner/name` or an absolute path to a git repository on

@@ -53,7 +53,24 @@ async function setup(brief: string, mock?: ConstructorParameters<typeof MockProv
 
 describe('Decisions', () => {
   it('a developer question waits for you, then resumes with your answer', async () => {
-    const s = await setup('Which storage should the todo list use?');
+    const fallback = new MockProvider();
+    const s = await setup('Store todos persistently.', {
+      script: {
+        developer: async (req) => {
+          if (/Decision from you:/.test(req.prompt)) return (await fallback.run(req)).text;
+          return JSON.stringify({
+            status: 'needs_decision',
+            question: 'The existing storage adapter is unavailable. Which replacement should I use?',
+            context: 'Implementation uncovered a decision after planning.',
+            options: [
+              { label: 'Option A', detail: 'Local storage' },
+              { label: 'Option B', detail: 'IndexedDB' },
+            ],
+            recommendation: 1,
+          });
+        },
+      },
+    });
     await s.settle();
     let [t] = s.store.listTasks(s.project.id);
     expect(t!.status).toBe('waiting');

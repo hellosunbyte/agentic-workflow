@@ -1,0 +1,77 @@
+.new-project-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.new-project-fields > h1 {
+  margin: 0;
+  text-align: center;
+}
+
+.new-project-skip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: -10px;
+}
+
+.new-project-workflow {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  width: min(100%, 860px);
+  margin: 0 auto;
+}
+
+.submitted-project-head h1 {
+  margin: 14px 0 8px;
+  font-size: 30px;
+  overflow-wrap: anywhere;
+}
+
+.submitted-project-head p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.7;
+}
+
+.submitted-brief summary {
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.submitted-brief-content {
+  max-height: 200px;
+  overflow-y: auto;
+  margin-top: 16px;
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.submitted-brief-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 20px;
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+  color: var(--text-muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.new-project-discussion {
+  scroll-margin-top: 24px;
+  outline: none;
+}

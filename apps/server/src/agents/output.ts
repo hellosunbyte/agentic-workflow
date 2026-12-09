@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { TASK_LIMITS } from '@control-room/shared';
 
 /**
  * Agents end their reply with a fenced ```json block. We take the last one (or the last
@@ -51,9 +52,12 @@ export const planSchema = z.object({
           .array(
             z.object({
               key: str(40),
-              title: str(200),
-              body: z.string().max(10000).default(''),
-              acceptanceCriteria: z.array(str(500)).max(20).default([]),
+              title: str(TASK_LIMITS.title),
+              body: z.string().max(TASK_LIMITS.body).default(''),
+              acceptanceCriteria: z
+                .array(z.string().max(TASK_LIMITS.criterion))
+                .max(TASK_LIMITS.acceptanceCriteria)
+                .default([]),
               dependsOn: z.array(z.string()).max(20).default([]),
             }),
           )
@@ -65,6 +69,26 @@ export const planSchema = z.object({
     .max(12),
 });
 export type PlanOutput = z.infer<typeof planSchema>;
+
+/** Preplanning only consumes a message; task-shaped fields from a model are deliberately ignored. */
+export const plannerDiscussionSchema = z.object({ message: str(20000) });
+
+/** A chat reply may explain the current plan without proposing a replacement. */
+export const plannerReplySchema = z
+  .object({
+    status: z.enum(['needs_input', 'ready', 'discussion']).optional(),
+    message: str(20000).optional(),
+    milestones: planSchema.shape.milestones.optional(),
+  })
+  .refine((reply) => Boolean(reply.message || reply.milestones), {
+    message: 'Return a message or an updated plan',
+  })
+  .refine((reply) => reply.status !== 'needs_input' || Boolean(reply.message), {
+    message: 'A clarification request must include a question',
+  })
+  .refine((reply) => reply.status !== 'discussion' || Boolean(reply.message), {
+    message: 'A discussion reply must include a message',
+  });
 
 const option = z.object({ label: str(200), detail: z.string().max(1000).default('') });
 

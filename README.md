@@ -34,8 +34,9 @@ npm run dev
 ```
 
 Open http://127.0.0.1:5173. You get a paused sample project to look around. To watch agents
-work, create a new project: any `owner/name` works in fake mode. End a sentence of the brief with
-`?` to see an agent stop and ask you.
+work, create a new project: any `owner/name` works in fake mode. **Submit** opens a discussion
+before planning, or choose **Skip discussion** to go straight to the planner. End a sentence of
+the brief with `?` to try the planning clarification flow after you start planning.
 
 ## Use it for real
 
@@ -86,7 +87,15 @@ brief ─▶ planner ─▶ plan (you approve) ─▶ issues labelled `ready`
                     merge gate: your rules ─▶ auto-merge (`done`) or hold for you (`needs-decision`)
 ```
 
-- **Plan approval.** Nothing starts until you approve the plan. You can edit or remove tasks first.
+- **Discuss first.** Submit your brief to open an inline conversation below it. The planner offers
+  ideas, options, and trade-offs; you can refine the project before any tasks are generated. Choose
+  **Start planning** when ready, or **Skip discussion** to go directly to the planner.
+- **Planning conversation.** After you start planning, the planner reads the brief and discussion
+  and works toward a plan. When it needs
+  a decision, it pauses and notifies you. Open the notification, answer in chat, and planning
+  resumes. Further questions repeat that cycle until the plan is ready.
+- **Plan approval.** A ready-plan notification opens the conversation and review actions. Nothing
+  starts until you approve. Ask for changes, edit tasks yourself, or download the plan as Markdown.
 - **Dispatcher.** Every few seconds it hands unblocked tasks to free developers, gives the oldest PR
   to QA and to the reviewer, and stops starting work when the weekly budget is spent.
 - **QA and review.** Failed QA goes back to the developer with the report; after three failed attempts
@@ -96,6 +105,43 @@ brief ─▶ planner ─▶ plan (you approve) ─▶ issues labelled `ready`
 - **Decisions.** When an agent needs a call (or the gate holds a PR), the task waits and you get a
   decision with options and a recommendation, in the app and on Telegram. Your answer goes back to
   the agent as a note, and work resumes.
+
+### Discuss, plan, and review
+
+In **New project**, choose a repository and provider, describe the project, then press **Submit**.
+The page scrolls down to the planner conversation, beginning with the saved brief and the agent's
+suggestions. Explore approaches, compare options, or clarify requirements. Submitting the brief
+does not generate tasks, even if the agent's response proposes implementation details.
+
+Choose **Start planning** to turn the brief and discussion into a plan. **Skip discussion** starts
+planning directly and is also available before submitting the brief. Skipping an in-progress
+discussion stops that response before starting planning. The saved discussion remains available
+as context. A submitted discussion can be resumed after refreshing or from the project's resume
+link; it does not create another project.
+
+The planner node shows its progress once planning starts. If a requirement needs your
+input, the node switches to **needs your answer** and an in-app notification shows the question.
+Click it to open the conversation, beginning with your project brief. Reply with your decision;
+the planner continues, asking another question if needed. It cannot produce an approvable plan or
+start developers while a clarification is unresolved.
+
+When the plan is ready, another notification opens the same conversation with **Review tasks**,
+**Download plan .md**, and **Approve plan**. The notification inbox keeps pending questions and
+ready plans accessible even after you dismiss a toast. You can also click the planner node or the
+**Planner** button in the project header at any time.
+
+Ask why a task is needed or request a change such as "Split the authentication work into smaller
+tasks and postpone the reporting dashboard." The planner receives the brief, conversation, and
+current tasks, including your manual edits. Discussion can leave tasks unchanged; revisions update
+the draft for review. The conversation is saved with the project and survives refreshes and server
+restarts.
+
+While the planner is responding, wait before editing or approving tasks. Failed attempts keep the
+saved draft and conversation; unresolved questions stay blocked until answered. **Approve plan**
+remains the step that starts work; chatting does not approve it.
+
+Use **Download plan .md** to save the current milestones, tasks, acceptance criteria, and task
+dependencies as a Markdown file. The download reflects the latest saved edits.
 
 ## Screens
 

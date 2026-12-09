@@ -114,4 +114,21 @@ export const migrations: string[] = [
     value TEXT NOT NULL
   );
   `,
+  `
+  CREATE TABLE plan_messages (
+    sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+    id TEXT NOT NULL UNIQUE,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+    content TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX plan_messages_project ON plan_messages(project_id, sequence);
+  `,
+  `
+  ALTER TABLE plan_messages ADD COLUMN kind TEXT NOT NULL DEFAULT 'message';
+  CREATE UNIQUE INDEX plan_messages_brief ON plan_messages(project_id) WHERE kind = 'brief';
+  INSERT INTO plan_messages (id, project_id, role, content, created_at, kind)
+    SELECT 'brief_' || id, id, 'user', brief, created_at, 'brief' FROM projects;
+  `,
 ];

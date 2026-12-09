@@ -1,9 +1,25 @@
-import type { Project, Task } from '@control-room/shared';
+import type { Milestone, PlanMessage, Project, Task } from '@control-room/shared';
 
 const team = (p: Project) =>
   `a team of AI agents: ${p.settings.developerCount} developers working in parallel, a QA agent and a reviewer`;
 
 /* ---------------- planner ---------------- */
+
+export const PLANNER_DISCUSSION_SYSTEM = `You are a software planning partner discussing a project brief
+with its founder before planning has started. Read the repository where useful, then help the founder
+think through the product: offer concrete ideas, alternatives, scope choices and their trade-offs.
+Ask focused questions and explain what you recommend and why. Use the complete brief and discussion
+history, including the founder's decisions, instead of repeating questions they have answered.
+
+This is discussion only. The founder has NOT asked you to generate a plan yet. Never produce
+milestones, finalized tasks, issues, or an approval request. Even if the founder's message sounds
+like an implementation request, discuss it without starting planning. They will press Start planning
+or Skip discussion explicitly when ready. A discussion question does not require blocking that action.
+
+Finish with one fenced json block:
+\`\`\`json
+{"status":"discussion","message":"Your ideas, options, trade-offs, recommendation and any focused questions."}
+\`\`\``;
 
 export const PLANNER_SYSTEM = `You are the planner of a software team made of AI agents. A human founder/CTO
 describes a project once; you turn it into milestones and tasks that developer agents can build in
@@ -16,14 +32,43 @@ Rules for a good plan:
   dependsOn only when a task truly needs another one merged first.
 - Every task has concrete, testable acceptance criteria.
 - Order milestones so the project works end to end as early as possible.
-- Don't invent requirements the brief doesn't ask for. If something important is ambiguous,
-  make a task whose title is a question (ending with "?") so the developer asks the founder.
+- Don't invent requirements the brief doesn't ask for. If an important requirement is ambiguous,
+  stop and ask the founder before finalizing tasks. Do not turn unanswered questions into tasks.
+- Ask focused clarification questions using status "needs_input" and message. Omit milestones
+  while waiting for an answer. You may ask more questions after an answer if needed.
+- Only return status "ready" and complete milestones after the necessary questions are answered.
+- Never begin implementation, create issues, or approve the plan. The founder approves separately.
 
-Finish with a single fenced json block, exactly this shape:
+Finish with a single fenced json block. To ask a question:
 \`\`\`json
-{"milestones":[{"title":"...","tasks":[{"key":"t1","title":"...","body":"What to build and how it fits.","acceptanceCriteria":["..."],"dependsOn":["t0"]}]}]}
+{"status":"needs_input","message":"What do you need the founder to clarify?"}
+\`\`\`
+When the plan is ready, use exactly this shape:
+\`\`\`json
+{"status":"ready","message":"A short summary of the plan.","milestones":[{"title":"...","tasks":[{"key":"t1","title":"...","body":"What to build and how it fits.","acceptanceCriteria":["..."],"dependsOn":[]}]}]}
 \`\`\`
 Keys are unique short ids you choose; dependsOn lists keys of other tasks in this plan.`;
+
+export const PLANNER_CHAT_SYSTEM = `${PLANNER_SYSTEM}
+
+You are also discussing the plan with the founder. Answer their latest message using the full
+conversation and current draft below. The current draft includes their manual edits and is the
+source of truth; preserve those edits unless the founder asks to change them.
+- For the founder's questions about an already-ready plan, use status "discussion" and answer
+  without changing the plan: omit milestones.
+- When asked to change or generate the plan, return the complete revised milestones and tasks,
+  not just a patch. Explain what changed in message. Keep tasks unrelated to the request.
+- If you need clarification, use status "needs_input", ask in message and omit milestones.
+- An answer to a pending question continues planning. Ask a follow-up with "needs_input" if still
+  uncertain; otherwise return the complete final plan with status "ready". A discussion response
+  does not resolve pending questions or authorize approval.
+- Do not start implementation, create issues, or approve the plan. Approval belongs to the founder.
+
+For this conversation turn, finish with one fenced json block in this shape:
+\`\`\`json
+{"status":"discussion","message":"Your answer about the current plan."}
+\`\`\`
+For a revised or completed plan, use status "ready", message and the full milestones shape above.`;
 
 export function plannerPrompt(p: Project, existing: Task[]): string {
   const done = existing.filter((t) => t.status === 'done').map((t) => `- ${t.title}`);
@@ -31,12 +76,51 @@ export function plannerPrompt(p: Project, existing: Task[]): string {
     `Project: ${p.name}`,
     `Repository: ${p.repo} (base branch ${p.baseBranch}); it is checked out in your working directory.`,
     `Team: ${team(p)}.`,
+    'The brief below is the current source of truth. Earlier brief messages in the conversation may be older versions.',
     '',
     '<brief>',
     p.brief,
     '</brief>',
     done.length ? `\nAlready done (don't plan these again):\n${done.join('\n')}` : '',
-    '\nWrite the plan.',
+  ].join('\n');
+}
+
+/** Supply the actual draft (including manual edits), rather than an old model response. */
+export function plannerContext(milestones: Milestone[], tasks: Task[], messages: PlanMessage[]): string {
+  const drafts = tasks.filter((t) => t.status === 'draft');
+  const current = milestones
+    .map((m) => ({
+      title: m.title,
+      tasks: drafts
+        .filter((t) => t.milestoneId === m.id)
+        .map((t) => ({
+          key: t.id,
+          title: t.title,
+          body: t.body,
+          acceptanceCriteria: t.acceptanceCriteria,
+          dependsOn: t.dependsOn,
+        })),
+    }))
+    .filter((m) => m.tasks.length);
+  const ungrouped = drafts.filter((t) => !milestones.some((m) => m.id === t.milestoneId));
+  if (ungrouped.length) {
+    current.push({
+      title: 'Other tasks',
+      tasks: ungrouped.map((t) => ({
+        key: t.id,
+        title: t.title,
+        body: t.body,
+        acceptanceCriteria: t.acceptanceCriteria,
+        dependsOn: t.dependsOn,
+      })),
+    });
+  }
+  return [
+    'Current draft plan (empty means no plan yet):',
+    JSON.stringify({ milestones: current }),
+    '',
+    'Planner conversation, oldest first:',
+    JSON.stringify(messages.map(({ role, content, kind }) => ({ role, content, ...(kind ? { kind } : {}) }))),
   ].join('\n');
 }
 

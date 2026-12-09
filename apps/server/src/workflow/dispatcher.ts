@@ -51,10 +51,45 @@ export class Dispatcher {
 
   /** After a restart nothing is really running: reset agents and requeue interrupted work. */
   recover() {
+    // Recover questions from durable question events, never by guessing from saved task titles.
     for (const p of this.store.listProjects()) {
+      if (p.status === 'publishing') {
+        this.store.updateProject(p.id, { status: 'plan_review', running: false });
+        this.store.addEvent({
+          projectId: p.id,
+          type: 'plan.failed',
+          message:
+            'The server restarted before plan approval finished. Some tasks may already be published; retry approval to publish the remaining tasks.',
+        });
+      } else if (p.status === 'discussing') {
+        this.store.updateProject(p.id, { status: 'discussion' });
+        this.store.addEvent({
+          projectId: p.id,
+          type: 'plan.failed',
+          message:
+            'The server restarted before the discussion reply finished. Your conversation is unchanged; send a message to retry or start planning.',
+        });
+      } else if (p.status === 'planning') {
+        const waiting = this.store.isPlanWaiting(p.id);
+        this.store.updateProject(p.id, {
+          status: waiting ? 'plan_waiting' : this.store.listTasks(p.id).length ? 'plan_review' : 'draft',
+        });
+        this.store.addEvent({
+          projectId: p.id,
+          type: 'plan.failed',
+          message:
+            'The server restarted before the planner finished. Your saved plan and conversation are unchanged; try again.',
+        });
+      }
       for (const a of this.store.listAgents(p.id)) {
-        if (a.status === 'working' || a.status === 'error') {
-          this.store.updateAgent(a.id, { status: 'idle', currentTaskId: null, activity: '' });
+        const waiting =
+          a.role === 'planner' && !['active', 'done'].includes(p.status) && this.store.isPlanWaiting(p.id);
+        if (a.status === 'working' || a.status === 'error' || waiting) {
+          this.store.updateAgent(a.id, {
+            status: waiting ? 'waiting' : 'idle',
+            currentTaskId: null,
+            activity: waiting ? 'Waiting for your answer' : '',
+          });
         }
       }
       for (const t of this.store.listTasks(p.id)) {

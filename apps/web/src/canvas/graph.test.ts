@@ -100,6 +100,49 @@ function detail(): ProjectDetail {
 }
 
 describe('buildGraph', () => {
+  it('keeps the planner working while its repository is being prepared', () => {
+    const d = detail();
+    d.project.status = 'planning';
+    const graph = buildGraph(d, '/projects/p');
+    expect(graph.nodes.find((n) => n.id === 'a0')).toMatchObject({
+      subtitle: 'Atlas · planning',
+      tone: 'working',
+      badge: { kind: 'spinner' },
+    });
+  });
+
+  it('routes a waiting planner and the human decision back into the conversation', () => {
+    const d = detail();
+    d.project.status = 'plan_waiting';
+    d.decisions = [];
+    d.events = [
+      {
+        id: 1,
+        projectId: 'p',
+        agentId: 'a0',
+        taskId: null,
+        type: 'plan.question',
+        message: 'Which payment provider should we use?',
+        at: now,
+      },
+    ];
+    const graph = buildGraph(d, '/projects/p');
+    expect(graph.nodes.find((n) => n.id === 'a0')).toMatchObject({
+      subtitle: 'Atlas · needs your answer',
+      tone: 'attention',
+      badge: { kind: 'alert' },
+    });
+    expect(graph.nodes.find((n) => n.id === 'you')?.badge).toEqual({
+      kind: 'count',
+      n: 1,
+      tone: 'attention',
+    });
+    expect(graph.edges.find((e) => e.id === 'planner-you')?.variant).toBe('attention');
+    expect(graph.panels.a0!.now).toBe('Which payment provider should we use?');
+    expect(graph.panels.a0!.action).toEqual({ label: 'Answer planner', to: '/projects/p/canvas?planner=1' });
+    expect(graph.panels.you!.action?.to).toBe('/projects/p/canvas?planner=1');
+  });
+
   it('labels the Gemini model and honors a custom model name', () => {
     const data = detail();
     data.project.settings.providers.developer = { provider: 'gemini' };

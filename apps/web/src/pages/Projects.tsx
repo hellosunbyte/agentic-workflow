@@ -9,7 +9,11 @@ import { useResource } from '../lib/live';
 
 const STATUS: Record<ProjectStatus, { text: string; tone: string }> = {
   draft: { text: 'No plan yet', tone: 'idle' },
+  discussion: { text: 'Discussing the approach', tone: 'idle' },
+  discussing: { text: 'Planner is exploring ideas', tone: 'working' },
   planning: { text: 'Planning', tone: 'working' },
+  publishing: { text: 'Publishing tasks', tone: 'working' },
+  plan_waiting: { text: 'Planner needs your answer', tone: 'attention' },
   plan_review: { text: 'Plan ready for you', tone: 'attention' },
   active: { text: 'Active', tone: 'working' },
   done: { text: 'Done', tone: 'done' },
@@ -68,7 +72,14 @@ export function ProjectsPage() {
                 <li key={p.id} className="card project-card">
                   <div className="project-card-head">
                     <div className="project-title">
-                      <Link to={`/projects/${p.id}/canvas`} className="project-name">
+                      <Link
+                        to={
+                          p.status === 'discussion' || p.status === 'discussing'
+                            ? `/new?project=${p.id}`
+                            : `/projects/${p.id}/canvas`
+                        }
+                        className="project-name"
+                      >
                         {p.name}
                       </Link>
                       <span className="faint mono">{p.repo}</span>
@@ -83,6 +94,16 @@ export function ProjectsPage() {
                   </div>
                   <div className="project-badges">
                     <span className={`pill tone-${s.tone}`}>{s.text}</span>
+                    {(p.status === 'discussion' || p.status === 'discussing') && (
+                      <Link className="link" to={`/new?project=${p.id}`}>
+                        Continue discussion
+                      </Link>
+                    )}
+                    {p.status === 'plan_waiting' && (
+                      <Link className="link" to={`/projects/${p.id}/canvas?planner=1`}>
+                        Answer planner
+                      </Link>
+                    )}
                     {st.decisionsOpen > 0 && (
                       <Link className="pill tone-attention" to={`/projects/${p.id}/decisions`}>
                         {plural(st.decisionsOpen, 'decision')} waiting

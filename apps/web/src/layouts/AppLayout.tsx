@@ -3,6 +3,7 @@ import { Link, Outlet } from 'react-router';
 import type { Overview } from '@control-room/shared';
 import { Rail } from '../components/Rail';
 import { CloseIcon } from '../components/icons';
+import { PlannerNotifications } from '../components/PlannerNotifications';
 import { TerminalDrawer } from '../components/terminal/TerminalDrawer';
 import { isTerminalShortcut } from '../components/terminal/shortcut';
 import { useResource } from '../lib/live';
@@ -49,18 +50,21 @@ export function AppLayout() {
         <Outlet />
       </div>
       <TerminalDrawer open={terminalOpen} onOpenChange={setTerminalOpen} onDockedHeight={setTerminalHeight} />
-      {toast && (
-        <div className="toast" role="status">
-          <span className="status-dot" style={{ background: 'var(--attention)' }} />
-          <span>A new decision is waiting on you{waiting > 1 ? ` (${waiting} open)` : ''}.</span>
-          <Link className="btn primary sm" to="/decisions" onClick={() => setToast(false)}>
-            Open
-          </Link>
-          <button type="button" className="icon-btn" aria-label="Dismiss" onClick={() => setToast(false)}>
-            <CloseIcon size={14} />
-          </button>
-        </div>
-      )}
+      <div className="app-notifications">
+        {toast && (
+          <div className="toast" role="status">
+            <span className="status-dot" style={{ background: 'var(--attention)' }} />
+            <span>A new decision is waiting on you{waiting > 1 ? ` (${waiting} open)` : ''}.</span>
+            <Link className="btn primary sm" to="/decisions" onClick={() => setToast(false)}>
+              Open
+            </Link>
+            <button type="button" className="icon-btn" aria-label="Dismiss" onClick={() => setToast(false)}>
+              <CloseIcon size={14} />
+            </button>
+          </div>
+        )}
+        <PlannerNotifications />
+      </div>
     </div>
   );
 }

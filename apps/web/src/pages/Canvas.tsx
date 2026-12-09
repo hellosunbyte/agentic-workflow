@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router';
 import {
   Background,
   BackgroundVariant,
@@ -14,7 +14,6 @@ import { buildGraph, type PanelInfo } from '../canvas/graph';
 import { FlowNode, type FlowNodeType } from '../canvas/FlowNode';
 import { CloseIcon, FitIcon, ZoomInIcon, ZoomOutIcon } from '../components/icons';
 import { useProject } from '../layouts/ProjectLayout';
-import { PlanBanner } from '../components/PlanBanner';
 import { money } from '../lib/format';
 
 const nodeTypes = { cr: FlowNode };
@@ -30,6 +29,27 @@ export function CanvasPage() {
 function CanvasInner() {
   const { detail, base } = useProject();
   const [sel, setSel] = useState<string | null>(null);
+  const [, setParams] = useSearchParams();
+  const navigate = useNavigate();
+  const discussion = detail.project.status === 'discussion' || detail.project.status === 'discussing';
+  const plannerId = detail.agents.find((a) => a.role === 'planner')?.id;
+  const plannerWaiting = detail.project.status === 'plan_waiting';
+  const pickNode = useCallback(
+    (id: string) => {
+      if (id === plannerId || (id === 'you' && plannerWaiting)) {
+        if (discussion) {
+          navigate(`/new?project=${detail.project.id}`);
+          return;
+        }
+        setParams((before) => {
+          const next = new URLSearchParams(before);
+          next.set('planner', '1');
+          return next;
+        });
+      } else setSel(id);
+    },
+    [plannerId, plannerWaiting, setParams, discussion, navigate, detail.project.id],
+  );
   const graph = useMemo(() => buildGraph(detail, base), [detail, base]);
   const flow = useReactFlow();
 
@@ -39,11 +59,11 @@ function CanvasInner() {
         id: n.id,
         type: 'cr',
         position: { x: n.x, y: n.y },
-        data: { ...n, selected: n.id === sel, onPick: setSel },
+        data: { ...n, selected: n.id === sel, onPick: pickNode },
         draggable: false,
         selectable: false,
       })),
-    [graph, sel],
+    [graph, sel, pickNode],
   );
 
   const edges: Edge[] = useMemo(
@@ -78,6 +98,7 @@ function CanvasInner() {
     });
   }, [hasPanel, flow]);
   const { stats, project } = detail;
+  const waiting = stats.decisionsOpen + Number(plannerWaiting);
 
   return (
     <div className="canvas-wrap">
@@ -91,16 +112,14 @@ function CanvasInner() {
         maxZoom={1.8}
         nodesConnectable={false}
         proOptions={{ hideAttribution: true }}
-        onNodeClick={(_, n) => setSel(n.id)}
+        onNodeClick={(_, n) => pickNode(n.id)}
         onPaneClick={() => setSel(null)}
       >
         {/* Dot colour comes from --canvas-dot (styles.css) so it follows the theme. */}
         <Background variant={BackgroundVariant.Dots} gap={20} size={1} />
       </ReactFlow>
 
-      {project.status !== 'active' && project.status !== 'done' ? (
-        <PlanBanner detail={detail} base={base} />
-      ) : project.status === 'done' ? (
+      {project.status === 'done' ? (
         <div className="canvas-banner" role="status">
           <span className="status-dot" style={{ background: 'var(--done)' }} />
           <div className="grow">
@@ -112,7 +131,7 @@ function CanvasInner() {
           </Link>
         </div>
       ) : (
-        !sel && <div className="canvas-hint">Click any node to see what it’s doing</div>
+        !sel && <div className="canvas-hint">Click the planner to open your conversation</div>
       )}
 
       <div className="canvas-zoom">
@@ -139,19 +158,19 @@ function CanvasInner() {
         </span>
         <span className="sep">·</span>
         <Link
-          to={`${base}/decisions`}
+          to={plannerWaiting ? `${base}/canvas?planner=1` : `${base}/decisions`}
           className="item"
-          style={{ color: stats.decisionsOpen ? 'var(--attention-fg)' : undefined }}
+          style={{ color: waiting ? 'var(--attention-fg)' : undefined }}
         >
           <span
             className="status-dot"
             style={{
               width: 8,
               height: 8,
-              background: stats.decisionsOpen ? 'var(--attention)' : 'var(--idle)',
+              background: waiting ? 'var(--attention)' : 'var(--idle)',
             }}
           />
-          {stats.decisionsOpen} waiting on you
+          {waiting} waiting on you
         </Link>
         {stats.currentMilestone && (
           <>

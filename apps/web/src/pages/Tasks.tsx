@@ -9,7 +9,6 @@ import {
   type TaskStatus,
 } from '@control-room/shared';
 import { useProject } from '../layouts/ProjectLayout';
-import { PlanBanner } from '../components/PlanBanner';
 import { revealDetail } from '../components/split';
 import { CloseIcon, ExternalIcon, PlusIcon } from '../components/icons';
 import { api } from '../lib/api';
@@ -29,6 +28,7 @@ const FILTERS: { key: string; label: string; match: (s: TaskStatus) => boolean }
 ];
 
 export const toneColor = (status: TaskStatus) => `var(--${taskTone(status)})`;
+const PLANNING_HINT = 'Task edits are unavailable during discussion, planning, or publication.';
 
 export function TasksPage() {
   const { detail } = useProject();
@@ -36,6 +36,7 @@ export function TasksPage() {
   const [adding, setAdding] = useState(false);
   const detailRef = useRef<HTMLElement>(null);
   const { tasks, milestones, agents, project } = detail;
+  const planning = ['planning', 'discussion', 'discussing', 'publishing'].includes(project.status);
 
   const counts = useMemo(() => {
     const c: Record<string, number> = {};
@@ -71,11 +72,6 @@ export function TasksPage() {
   return (
     <div className="split">
       <section className="list" aria-label="Tasks">
-        {project.status !== 'active' && project.status !== 'done' && (
-          <div className="list-banner">
-            <PlanBanner detail={detail} base={`/projects/${project.id}`} />
-          </div>
-        )}
         <div className="list-head">
           <div className="chips" role="group" aria-label="Filter tasks">
             {FILTERS.filter((f) => f.key === 'all' || counts[f.key] || f.key === filterKey).map((f) => (
@@ -90,14 +86,24 @@ export function TasksPage() {
               </button>
             ))}
           </div>
-          <button type="button" className="btn ghost sm" onClick={() => setAdding(true)}>
+          <button
+            type="button"
+            className="btn ghost sm"
+            disabled={planning}
+            title={planning ? PLANNING_HINT : undefined}
+            onClick={() => setAdding(true)}
+          >
             <PlusIcon size={14} /> Add task
           </button>
         </div>
         {visible.length === 0 ? (
           <div className="empty">
             {tasks.length === 0
-              ? 'No tasks yet. Generate a plan or add one.'
+              ? project.status === 'discussion' || project.status === 'discussing'
+                ? 'Discuss the approach with your planner, then start planning to create tasks.'
+                : project.status === 'plan_waiting'
+                  ? 'The planner needs your answer before finishing the plan. Open Planner to reply.'
+                  : 'No tasks yet. Open Planner to generate a plan, or add a task.'
               : `No ${filter.label.toLowerCase()} tasks.`}
           </div>
         ) : (
@@ -137,11 +143,13 @@ export function TasksPage() {
       <section className="detail" aria-label="Task detail" ref={detailRef}>
         {selected ? (
           <div className="detail-inner">
-            <TaskDetail task={selected} />
+            <TaskDetail key={selected.id} task={selected} />
           </div>
         ) : (
           <div className="empty">
-            {tasks.length === 0 ? 'Tasks appear here once there is a plan.' : 'Select a task.'}
+            {tasks.length === 0
+              ? 'Tasks appear here once the planner has resolved your requirements.'
+              : 'Select a task.'}
           </div>
         )}
       </section>
@@ -155,6 +163,7 @@ function TaskDetail({ task }: { task: Task }) {
   const links = useGitHubLinks(detail.project.repo);
   const [error, setError] = useState<string>();
   const [editing, setEditing] = useState(false);
+  const planning = ['planning', 'discussion', 'discussing', 'publishing'].includes(detail.project.status);
   const assignee = detail.agents.find((a) => a.id === task.assigneeId);
   const deps = task.dependsOn.map((id) => detail.tasks.find((t) => t.id === id)).filter(Boolean) as Task[];
   const decision = detail.decisions.find((d) => d.taskId === task.id && d.status === 'open');
@@ -296,12 +305,13 @@ function TaskDetail({ task }: { task: Task }) {
       <div className="actions">
         {task.status === 'draft' && !editing && (
           <>
-            <button type="button" className="btn ghost" onClick={() => setEditing(true)}>
+            <button type="button" className="btn ghost" disabled={planning} onClick={() => setEditing(true)}>
               Edit
             </button>
             <button
               type="button"
               className="btn danger"
+              disabled={planning}
               onClick={() => act(() => api.del(`/api/tasks/${task.id}`))}
             >
               Remove from plan
@@ -321,12 +331,18 @@ function TaskDetail({ task }: { task: Task }) {
           </button>
         )}
       </div>
+      {planning && !editing && task.status === 'draft' && (
+        <p className="hint" role="status">
+          {PLANNING_HINT}
+        </p>
+      )}
     </>
   );
 }
 
 function EditTask({ task, onDone }: { task: Task; onDone: () => void }) {
-  const { reload } = useProject();
+  const { detail, reload } = useProject();
+  const planning = ['planning', 'discussion', 'discussing', 'publishing'].includes(detail.project.status);
   const [title, setTitle] = useState(task.title);
   const [body, setBody] = useState(task.body);
   const [criteria, setCriteria] = useState(task.acceptanceCriteria.join('\n'));
@@ -334,6 +350,7 @@ function EditTask({ task, onDone }: { task: Task; onDone: () => void }) {
 
   const save = async (e: FormEvent) => {
     e.preventDefault();
+    if (planning) return;
     try {
       await api.patch(`/api/tasks/${task.id}`, {
         title,
@@ -359,10 +376,16 @@ function EditTask({ task, onDone }: { task: Task; onDone: () => void }) {
         setBody={setBody}
         criteria={criteria}
         setCriteria={setCriteria}
+        disabled={planning}
       />
+      {planning && (
+        <p className="hint" role="status">
+          {PLANNING_HINT}
+        </p>
+      )}
       {error && <div className="error-banner">{error}</div>}
       <div className="actions">
-        <button type="submit" className="btn primary">
+        <button type="submit" className="btn primary" disabled={planning}>
           Save
         </button>
         <button type="button" className="btn ghost" onClick={onDone}>
@@ -380,16 +403,29 @@ function TaskFields(p: {
   setBody: (v: string) => void;
   criteria: string;
   setCriteria: (v: string) => void;
+  disabled?: boolean;
 }) {
   return (
     <>
       <label className="field">
         Title
-        <input className="input" value={p.title} onChange={(e) => p.setTitle(e.target.value)} required />
+        <input
+          className="input"
+          value={p.title}
+          disabled={p.disabled}
+          onChange={(e) => p.setTitle(e.target.value)}
+          required
+        />
       </label>
       <label className="field">
         What to do
-        <textarea className="textarea" rows={4} value={p.body} onChange={(e) => p.setBody(e.target.value)} />
+        <textarea
+          className="textarea"
+          rows={4}
+          value={p.body}
+          disabled={p.disabled}
+          onChange={(e) => p.setBody(e.target.value)}
+        />
       </label>
       <label className="field">
         Acceptance criteria <span className="hint">One per line. QA checks each.</span>
@@ -397,6 +433,7 @@ function TaskFields(p: {
           className="textarea"
           rows={3}
           value={p.criteria}
+          disabled={p.disabled}
           onChange={(e) => p.setCriteria(e.target.value)}
         />
       </label>
@@ -412,9 +449,11 @@ function AddTaskDialog({ onClose, onAdded }: { onClose: () => void; onAdded: (t:
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const active = detail.project.status === 'active' || detail.project.status === 'done';
+  const planning = ['planning', 'discussion', 'discussing', 'publishing'].includes(detail.project.status);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
+    if (planning || busy) return;
     setBusy(true);
     try {
       const t = await api.post<Task>(`/api/projects/${detail.project.id}/tasks`, {
@@ -462,13 +501,19 @@ function AddTaskDialog({ onClose, onAdded }: { onClose: () => void; onAdded: (t:
           setBody={setBody}
           criteria={criteria}
           setCriteria={setCriteria}
+          disabled={planning || busy}
         />
+        {planning && (
+          <p className="hint" role="status">
+            {PLANNING_HINT}
+          </p>
+        )}
         {error && <div className="error-banner">{error}</div>}
         <div className="actions end">
           <button type="button" className="btn ghost" onClick={onClose}>
             Cancel
           </button>
-          <button type="submit" className="btn primary" disabled={busy || !title.trim()}>
+          <button type="submit" className="btn primary" disabled={planning || busy || !title.trim()}>
             Add task
           </button>
         </div>
