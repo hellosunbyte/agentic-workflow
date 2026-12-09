@@ -16,6 +16,7 @@ export class Dispatcher {
   private timer: NodeJS.Timeout | null = null;
   private ticking = false;
   private busy = new Map<string, Promise<void>>();
+  private busyTasks = new Map<string, string>();
   private budgetWarned = new Set<string>();
 
   constructor(
@@ -118,11 +119,13 @@ export class Dispatcher {
     return this.busy.has(agentId);
   }
 
-  private launch(agent: Agent, work: () => Promise<void>) {
+  private launch(agent: Agent, task: Task, work: () => Promise<void>) {
+    this.busyTasks.set(task.id, agent.id);
     const p = work()
       .catch((e) => console.error(`${agent.name}:`, e))
       .finally(() => {
         this.busy.delete(agent.id);
+        this.busyTasks.delete(task.id);
         this.kick();
       });
     this.busy.set(agent.id, p);
@@ -170,6 +173,7 @@ export class Dispatcher {
       .filter(
         (t) =>
           t.status === 'ready' &&
+          !this.busyTasks.has(t.id) &&
           t.dependsOn.every(
             (d) => byId.get(d)?.status === 'done' || byId.get(d)?.status === 'cancelled' || !byId.has(d),
           ),
@@ -188,20 +192,20 @@ export class Dispatcher {
       );
       const dev = freeDevs.splice(i, 1)[0]!;
       slots--;
-      this.launch(dev, () => this.pipeline.develop(dev, task));
+      this.launch(dev, task, () => this.pipeline.develop(dev, task));
     }
 
     // QA and review: one PR at a time each, oldest first.
     const oldest = (status: Task['status']) =>
       tasks
-        .filter((t) => t.status === status && !this.gate.pending.has(t.id))
+        .filter((t) => t.status === status && !this.gate.pending.has(t.id) && !this.busyTasks.has(t.id))
         .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))[0];
     const qa = agents.find((a) => a.role === 'qa');
     const qaTask = oldest('qa');
-    if (qa && qaTask && free(qa)) this.launch(qa, () => this.pipeline.test(qa, qaTask));
+    if (qa && qaTask && free(qa)) this.launch(qa, qaTask, () => this.pipeline.test(qa, qaTask));
     const reviewer = agents.find((a) => a.role === 'reviewer');
     const reviewTask = oldest('review');
     if (reviewer && reviewTask && free(reviewer))
-      this.launch(reviewer, () => this.pipeline.review(reviewer, reviewTask));
+      this.launch(reviewer, reviewTask, () => this.pipeline.review(reviewer, reviewTask));
   }
 }
