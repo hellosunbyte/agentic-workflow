@@ -122,7 +122,7 @@ export class Planner {
     this.inFlight.add(projectId);
     const project = this.store.getProject(projectId);
     const planner = project && this.store.listAgents(projectId).find((a) => a.role === 'planner');
-    if (!project || !planner || project.status === 'active' || project.status === 'done') {
+    if (!project || !planner || ['publishing', 'active', 'done'].includes(project.status)) {
       this.inFlight.delete(projectId);
       return;
     }
@@ -168,10 +168,12 @@ export class Planner {
       const reply = parseOutput(plannerReplySchema, result.text);
       const inferredStatus =
         reply.status ?? (reply.milestones ? 'ready' : wasWaiting || !hadDraft ? 'needs_input' : 'discussion');
+      // Saved titles can be manual edits; only newly generated titles can imply a question.
+      const knownTitles = new Set(tasksBefore.map((t) => t.title.trim()));
       const questions = planQuestions(
-        reply.milestones
-          ? reply.milestones.flatMap((m) => m.tasks.map((t) => t.title))
-          : tasksBefore.map((t) => t.title),
+        (reply.milestones?.flatMap((m) => m.tasks.map((t) => t.title)) ?? []).filter(
+          (title) => !knownTitles.has(title.trim()),
+        ),
       );
       const interceptQuestions = questions.length > 0 && inferredStatus === 'ready';
       const status = interceptQuestions ? 'needs_input' : inferredStatus;
@@ -263,19 +265,13 @@ export class Planner {
       !project ||
       project.status !== 'plan_review' ||
       this.store.isPlanWaiting(projectId) ||
-      planQuestions(
-        this.store
-          .listTasks(projectId)
-          .filter((t) => t.status === 'draft')
-          .map((t) => t.title),
-      ).length ||
       this.inFlight.has(projectId)
     ) {
       throw new Error('No plan waiting for approval');
     }
     // Reserve the plan before publishing issues, so chat or edits cannot replace it mid-publish.
     this.inFlight.add(projectId);
-    this.store.updateProject(projectId, { status: 'planning' });
+    this.store.updateProject(projectId, { status: 'publishing' });
     const planner = this.store.listAgents(projectId).find((a) => a.role === 'planner');
     try {
       const count = await this.tracker.publishPlan(projectId);

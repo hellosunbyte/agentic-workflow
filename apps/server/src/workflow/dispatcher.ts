@@ -3,7 +3,6 @@ import type { Pipeline } from '../agents/pipeline';
 import type { AgentRunner } from '../agents/runner';
 import type { Store } from '../db/store';
 import type { MergeGate } from './merge-gate';
-import { planQuestionMessage, planQuestions } from '../services/plan-questions';
 
 /**
  * The server loop. Every few seconds, for each running project it:
@@ -52,18 +51,16 @@ export class Dispatcher {
 
   /** After a restart nothing is really running: reset agents and requeue interrupted work. */
   recover() {
+    // Recover questions from durable question events, never by guessing from saved task titles.
     for (const p of this.store.listProjects()) {
-      const tasks = this.store.listTasks(p.id);
-      const legacyQuestions =
-        !['active', 'done', 'discussion', 'discussing'].includes(p.status) &&
-        tasks.every((t) => t.status === 'draft')
-          ? planQuestions(tasks.map((t) => t.title))
-          : [];
-      if (legacyQuestions.length && !this.store.isPlanWaiting(p.id)) {
-        const message = planQuestionMessage(legacyQuestions);
-        this.store.addPlanMessage(p.id, 'assistant', message);
-        this.store.addEvent({ projectId: p.id, type: 'plan.question', message });
-        this.store.updateProject(p.id, { status: 'plan_waiting' });
+      if (p.status === 'publishing') {
+        this.store.updateProject(p.id, { status: 'plan_review', running: false });
+        this.store.addEvent({
+          projectId: p.id,
+          type: 'plan.failed',
+          message:
+            'The server restarted before plan approval finished. Some tasks may already be published; retry approval to publish the remaining tasks.',
+        });
       } else if (p.status === 'discussing') {
         this.store.updateProject(p.id, { status: 'discussion' });
         this.store.addEvent({

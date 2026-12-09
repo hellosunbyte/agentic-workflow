@@ -12,6 +12,7 @@ const STATUS: Record<ProjectStatus, { text: string; tone: string }> = {
   discussion: { text: 'Discussing the approach', tone: 'idle' },
   discussing: { text: 'Planner is exploring ideas', tone: 'working' },
   planning: { text: 'Planning', tone: 'working' },
+  publishing: { text: 'Publishing tasks', tone: 'working' },
   plan_waiting: { text: 'Planner needs your answer', tone: 'attention' },
   plan_review: { text: 'Plan ready for you', tone: 'attention' },
   active: { text: 'Active', tone: 'working' },

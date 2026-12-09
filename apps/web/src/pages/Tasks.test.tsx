@@ -81,50 +81,61 @@ function renderPage() {
 }
 
 describe('Task changes during planning', () => {
-  it('disables add, edit and remove actions while the planner is working', () => {
-    state.detail.project.status = 'planning';
-    renderPage();
-    expect(screen.getByRole('button', { name: 'Add task' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Edit' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Remove from plan' })).toBeDisabled();
-    expect(screen.getByText('Wait for the planner to finish before changing tasks.')).toBeInTheDocument();
-  });
+  it.each(['planning', 'publishing'] as const)(
+    'disables add, edit and remove actions during %s',
+    (status) => {
+      state.detail.project.status = status;
+      renderPage();
+      expect(screen.getByRole('button', { name: 'Add task' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Edit' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Remove from plan' })).toBeDisabled();
+      expect(
+        screen.getByText('Task edits are unavailable during discussion, planning, or publication.'),
+      ).toBeInTheDocument();
+    },
+  );
 
-  it('preserves an open edit form while disabling its fields and save action', () => {
-    const update = renderPage();
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-    const form = screen.getByRole('form', { name: 'Edit task' });
-    const title = within(form).getByRole('textbox', { name: 'Title' });
-    fireEvent.change(title, { target: { value: 'My unsaved calendar edit' } });
-    update('planning');
-    expect(title).toBeDisabled();
-    expect(title).toHaveValue('My unsaved calendar edit');
-    expect(within(form).getByRole('button', { name: 'Save' })).toBeDisabled();
-    fireEvent.submit(form);
-    expect(fetch).not.toHaveBeenCalled();
-    update('plan_review');
-    expect(title).toBeEnabled();
-    expect(title).toHaveValue('My unsaved calendar edit');
-    expect(within(form).getByRole('button', { name: 'Save' })).toBeEnabled();
-  });
+  it.each(['planning', 'publishing'] as const)(
+    'preserves an open edit form while disabling its fields during %s',
+    (status) => {
+      const update = renderPage();
+      fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+      const form = screen.getByRole('form', { name: 'Edit task' });
+      const title = within(form).getByRole('textbox', { name: 'Title' });
+      fireEvent.change(title, { target: { value: 'My unsaved calendar edit' } });
+      update(status);
+      expect(title).toBeDisabled();
+      expect(title).toHaveValue('My unsaved calendar edit');
+      expect(within(form).getByRole('button', { name: 'Save' })).toBeDisabled();
+      fireEvent.submit(form);
+      expect(fetch).not.toHaveBeenCalled();
+      update('plan_review');
+      expect(title).toBeEnabled();
+      expect(title).toHaveValue('My unsaved calendar edit');
+      expect(within(form).getByRole('button', { name: 'Save' })).toBeEnabled();
+    },
+  );
 
-  it('preserves an open add form and prevents submission until planning finishes', () => {
-    const update = renderPage();
-    fireEvent.click(screen.getByRole('button', { name: 'Add task' }));
-    const dialog = screen.getByRole('dialog', { name: 'Add a task' });
-    const title = within(dialog).getByRole('textbox', { name: 'Title' });
-    fireEvent.change(title, { target: { value: 'My unsaved new task' } });
-    update('planning');
-    expect(title).toBeDisabled();
-    expect(title).toHaveValue('My unsaved new task');
-    expect(within(dialog).getByRole('button', { name: 'Add task' })).toBeDisabled();
-    fireEvent.submit(dialog);
-    expect(fetch).not.toHaveBeenCalled();
-    update('plan_review');
-    expect(title).toBeEnabled();
-    expect(title).toHaveValue('My unsaved new task');
-    expect(within(dialog).getByRole('button', { name: 'Add task' })).toBeEnabled();
-  });
+  it.each(['planning', 'publishing'] as const)(
+    'preserves an open add form and prevents submission during %s',
+    (status) => {
+      const update = renderPage();
+      fireEvent.click(screen.getByRole('button', { name: 'Add task' }));
+      const dialog = screen.getByRole('dialog', { name: 'Add a task' });
+      const title = within(dialog).getByRole('textbox', { name: 'Title' });
+      fireEvent.change(title, { target: { value: 'My unsaved new task' } });
+      update(status);
+      expect(title).toBeDisabled();
+      expect(title).toHaveValue('My unsaved new task');
+      expect(within(dialog).getByRole('button', { name: 'Add task' })).toBeDisabled();
+      fireEvent.submit(dialog);
+      expect(fetch).not.toHaveBeenCalled();
+      update('plan_review');
+      expect(title).toBeEnabled();
+      expect(title).toHaveValue('My unsaved new task');
+      expect(within(dialog).getByRole('button', { name: 'Add task' })).toBeEnabled();
+    },
+  );
 
   it('resets the editor when a revised plan replaces the selected task', () => {
     const update = renderPage();

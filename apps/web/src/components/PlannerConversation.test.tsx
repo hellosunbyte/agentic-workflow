@@ -134,6 +134,18 @@ async function openChat() {
 }
 
 describe('Planner conversation', () => {
+  it('shows publication progress without implying that the planner is writing or accepting edits', async () => {
+    banner(projectDetail('publishing'));
+    const dialog = await openChat();
+    expect(within(dialog).getByText('Publishing approved tasks…')).toBeInTheDocument();
+    expect(within(dialog).queryByText('Atlas is thinking…')).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole('textbox')).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole('button', { name: 'Approve plan' })).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole('button', { name: 'Regenerate' })).not.toBeInTheDocument();
+    expect(within(dialog).getByRole('link', { name: 'Download plan .md' })).toBeInTheDocument();
+    expect(posts).toHaveLength(0);
+  });
+
   it('replaces the waiting spinner with the saved plan when the completion event is missed', async () => {
     let detail = projectDetail('plan_waiting');
     history = [message('question', 'assistant', 'Should alerts use email or push notifications?')];

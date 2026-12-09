@@ -120,6 +120,7 @@ function PlannerChat({
   const thread = useRef<HTMLDivElement>(null);
   const planner = agents.find((a) => a.role === 'planner')?.name ?? 'Planner';
   const approved = project.status === 'active' || project.status === 'done';
+  const publishing = project.status === 'publishing';
   const needsAnswer = project.status === 'plan_waiting';
   const ready = project.status === 'plan_review';
   const discussion = project.status === 'discussion' || project.status === 'discussing';
@@ -154,15 +155,15 @@ function PlannerChat({
   }, [project.status]);
 
   useEffect(() => {
-    onPendingChange?.(pending);
+    onPendingChange?.(pending || publishing);
     return () => onPendingChange?.(false);
-  }, [pending, onPendingChange]);
+  }, [pending, publishing, onPendingChange]);
 
   useEffect(() => {
     if (inline) return;
-    if (approved || pending || actionBusy) dialog.current?.focus();
+    if (approved || publishing || pending || actionBusy) dialog.current?.focus();
     else composer.current?.focus();
-  }, [approved, pending, actionBusy, inline]);
+  }, [approved, publishing, pending, actionBusy, inline]);
 
   useEffect(() => {
     const el = thread.current;
@@ -177,6 +178,7 @@ function PlannerChat({
       text.length > 5000 ||
       pending ||
       actionBusy ||
+      publishing ||
       approved ||
       loading ||
       loadError ||
@@ -200,7 +202,7 @@ function PlannerChat({
   };
 
   const planAction = async (path: 'plan' | 'plan/approve') => {
-    if (actionInFlight.current || (pending && !discussion) || approved || needsAnswer) return;
+    if (actionInFlight.current || (pending && !discussion) || approved || publishing || needsAnswer) return;
     actionInFlight.current = true;
     setActionBusy(true);
     setError(undefined);
@@ -279,7 +281,11 @@ function PlannerChat({
         className={`planner-state ${!pending && needsAnswer ? 'needs-answer' : !pending && ready ? 'ready' : ''}`}
         role="status"
       >
-        {pending ? (
+        {publishing ? (
+          <>
+            <Spinner size={14} /> Publishing approved tasks…
+          </>
+        ) : pending ? (
           <>
             <Spinner size={14} />{' '}
             {discussion ? `${planner} is exploring your brief` : `${planner} is working on your plan`}
@@ -415,7 +421,11 @@ function PlannerChat({
           {tasks.some((t) => t.status === 'draft') && ' Your existing draft is unchanged.'}
         </div>
       )}
-      {approved ? (
+      {publishing ? (
+        <div className="planner-chat-footer muted">
+          Approval is in progress. Tasks are being published before work begins.
+        </div>
+      ) : approved ? (
         <div className="planner-chat-footer muted">This conversation is read-only after plan approval.</div>
       ) : (
         <form className="planner-composer" onSubmit={submit} aria-label="Message planner">

@@ -124,12 +124,13 @@ export function buildGraph(detail: ProjectDetail, base: string): Graph {
   const drafts = tasks.filter((t) => t.status === 'draft');
   const plannerWaiting = project.status === 'plan_waiting';
   const discussing = project.status === 'discussion' || project.status === 'discussing';
+  const publishing = project.status === 'publishing';
   const plannerQuestion = recent((e) => e.type === 'plan.question', 1)[0];
   const waitingCount = openDecisions.length + Number(plannerWaiting);
 
   /* ----- brief (trigger) ----- */
   const briefBadge: Badge | null =
-    project.status === 'planning' || project.status === 'discussing'
+    project.status === 'planning' || project.status === 'discussing' || publishing
       ? { kind: 'spinner' }
       : project.status === 'plan_review' || project.status === 'draft' || plannerWaiting || discussing
         ? { kind: 'alert' }
@@ -150,6 +151,7 @@ export function buildGraph(detail: ProjectDetail, base: string): Graph {
     discussion: 'Discuss the approach before starting a plan',
     discussing: 'Planner is exploring ideas and options',
     planning: 'Planner is writing the plan',
+    publishing: 'Publishing approved tasks',
     plan_waiting: 'The planner needs your answer before continuing',
     plan_review: `Plan waiting for your approval · ${plural(drafts.length, 'task')}`,
     active: 'Plan approved',
@@ -183,7 +185,7 @@ export function buildGraph(detail: ProjectDetail, base: string): Graph {
       y: CY - 40,
       glyph: 'robot',
       title: 'Planner',
-      subtitle: `${planner.name} · ${plannerWaiting ? 'needs your answer' : discussing ? (working ? 'exploring ideas' : 'discussion') : working ? 'planning' : project.status === 'plan_review' ? 'plan ready' : planner.status}`,
+      subtitle: `${planner.name} · ${publishing ? 'publishing tasks' : plannerWaiting ? 'needs your answer' : discussing ? (working ? 'exploring ideas' : 'discussion') : working ? 'planning' : project.status === 'plan_review' ? 'plan ready' : planner.status}`,
       tone: plannerWaiting ? 'attention' : working ? 'working' : agentTone(planner),
       badge: working
         ? { kind: 'spinner' }
@@ -196,17 +198,21 @@ export function buildGraph(detail: ProjectDetail, base: string): Graph {
     panels[planner.id] = {
       kind: 'Planner agent',
       name: planner.name,
-      status: plannerWaiting
-        ? 'Waiting for your answer'
-        : discussing
-          ? 'Discussing the approach'
-          : working
-            ? 'Planning'
-            : agentStatus(planner),
+      status: publishing
+        ? 'Publishing approved tasks'
+        : plannerWaiting
+          ? 'Waiting for your answer'
+          : discussing
+            ? 'Discussing the approach'
+            : working
+              ? 'Planning'
+              : agentStatus(planner),
       tone: plannerWaiting ? 'attention' : working ? 'working' : agentTone(planner),
-      now: plannerWaiting
-        ? plannerQuestion || 'Open the conversation to answer the planner.'
-        : planner.activity || 'Open the conversation to discuss the project and plan.',
+      now: publishing
+        ? 'Publishing tasks before agents begin work.'
+        : plannerWaiting
+          ? plannerQuestion || 'Open the conversation to answer the planner.'
+          : planner.activity || 'Open the conversation to discuss the project and plan.',
       owns: 'Milestones, the task list and who works on what.',
       recent: recent((e) => e.agentId === planner.id),
       action: {

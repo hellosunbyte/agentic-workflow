@@ -297,7 +297,7 @@ export class Store {
   listPlannerNotifications(): PlannerNotification[] {
     const notifications: PlannerNotification[] = [];
     for (const project of this.listProjects()) {
-      if (['active', 'done', 'planning', 'discussing'].includes(project.status)) continue;
+      if (['active', 'done', 'planning', 'discussing', 'publishing'].includes(project.status)) continue;
       const waiting = this.isPlanWaiting(project.id);
       const add = (kind: PlannerNotification['kind'], event: AppEvent | null) => {
         if (event)

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { TASK_LIMITS } from '@control-room/shared';
 
 /**
  * Agents end their reply with a fenced ```json block. We take the last one (or the last
@@ -51,9 +52,12 @@ export const planSchema = z.object({
           .array(
             z.object({
               key: str(40),
-              title: str(200),
-              body: z.string().max(10000).default(''),
-              acceptanceCriteria: z.array(str(500)).max(20).default([]),
+              title: str(TASK_LIMITS.title),
+              body: z.string().max(TASK_LIMITS.body).default(''),
+              acceptanceCriteria: z
+                .array(z.string().max(TASK_LIMITS.criterion))
+                .max(TASK_LIMITS.acceptanceCriteria)
+                .default([]),
               dependsOn: z.array(z.string()).max(20).default([]),
             }),
           )

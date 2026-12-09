@@ -37,6 +37,9 @@ brief, saved conversation, and actual draft tasks, so manual edits are part of t
 context. The planner can discuss an already-ready plan without changing tasks, or return a revised
 plan for review. Failed turns keep the draft, and failures or restarts preserve unresolved
 questions. Messages and question/readiness events are stored in the project database.
+Saved task titles ending in `?` do not block approval: question detection applies only to new
+planner-generated titles. Manual edits and planner revisions share task limits (20,000 characters
+per body and 30 acceptance criteria), so a valid edit can be preserved in a revised plan.
 
 The project header's **Planner** button, planner node, and notification inbox open the same
 conversation. Ready-plan notifications expose review, Markdown download, and explicit approval
@@ -46,6 +49,9 @@ pending question or ready plan from the inbox.
 Plan generation and chat reserve the planning state while a model is working. Draft task edits
 and approval wait until that turn finishes, preventing a revision from replacing concurrent edits.
 No issues are published and no developers start until the founder approves the plan.
+Approval uses a separate `publishing` phase with task edits and chat locked until publishing
+finishes. If the server restarts, approval returns to review with a retry message; already
+published tasks are preserved and the remaining tasks can be published by approving again.
 
 The Markdown download is generated from the stored milestones and tasks, including acceptance
 criteria and dependencies, so it reflects manual edits as well as planner revisions.

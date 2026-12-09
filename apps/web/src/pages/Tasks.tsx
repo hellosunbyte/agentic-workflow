@@ -28,7 +28,7 @@ const FILTERS: { key: string; label: string; match: (s: TaskStatus) => boolean }
 ];
 
 export const toneColor = (status: TaskStatus) => `var(--${taskTone(status)})`;
-const PLANNING_HINT = 'Wait for the planner to finish before changing tasks.';
+const PLANNING_HINT = 'Task edits are unavailable during discussion, planning, or publication.';
 
 export function TasksPage() {
   const { detail } = useProject();
@@ -36,8 +36,7 @@ export function TasksPage() {
   const [adding, setAdding] = useState(false);
   const detailRef = useRef<HTMLElement>(null);
   const { tasks, milestones, agents, project } = detail;
-  const planning =
-    project.status === 'planning' || project.status === 'discussion' || project.status === 'discussing';
+  const planning = ['planning', 'discussion', 'discussing', 'publishing'].includes(project.status);
 
   const counts = useMemo(() => {
     const c: Record<string, number> = {};
@@ -164,10 +163,7 @@ function TaskDetail({ task }: { task: Task }) {
   const links = useGitHubLinks(detail.project.repo);
   const [error, setError] = useState<string>();
   const [editing, setEditing] = useState(false);
-  const planning =
-    detail.project.status === 'planning' ||
-    detail.project.status === 'discussion' ||
-    detail.project.status === 'discussing';
+  const planning = ['planning', 'discussion', 'discussing', 'publishing'].includes(detail.project.status);
   const assignee = detail.agents.find((a) => a.id === task.assigneeId);
   const deps = task.dependsOn.map((id) => detail.tasks.find((t) => t.id === id)).filter(Boolean) as Task[];
   const decision = detail.decisions.find((d) => d.taskId === task.id && d.status === 'open');
@@ -346,10 +342,7 @@ function TaskDetail({ task }: { task: Task }) {
 
 function EditTask({ task, onDone }: { task: Task; onDone: () => void }) {
   const { detail, reload } = useProject();
-  const planning =
-    detail.project.status === 'planning' ||
-    detail.project.status === 'discussion' ||
-    detail.project.status === 'discussing';
+  const planning = ['planning', 'discussion', 'discussing', 'publishing'].includes(detail.project.status);
   const [title, setTitle] = useState(task.title);
   const [body, setBody] = useState(task.body);
   const [criteria, setCriteria] = useState(task.acceptanceCriteria.join('\n'));
@@ -456,10 +449,7 @@ function AddTaskDialog({ onClose, onAdded }: { onClose: () => void; onAdded: (t:
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const active = detail.project.status === 'active' || detail.project.status === 'done';
-  const planning =
-    detail.project.status === 'planning' ||
-    detail.project.status === 'discussion' ||
-    detail.project.status === 'discussing';
+  const planning = ['planning', 'discussion', 'discussing', 'publishing'].includes(detail.project.status);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();

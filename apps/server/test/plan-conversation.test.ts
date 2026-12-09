@@ -316,48 +316,94 @@ describe('planner conversation', () => {
     expect(s.store.getProject(s.project.id)!.status).toBe('plan_review');
   });
 
-  it('upgrades old unapproved question tasks into one waiting turn without touching approved projects', async () => {
+  it('preserves question-like manual task titles through recovery, chat, revision and approval', async () => {
     const s = await setup();
-    const task = s.store.createTask({ projectId: s.project.id, title: 'Which authentication provider?' });
-    s.store.updateProject(s.project.id, { status: 'plan_review' });
-    s.store.addEvent({ projectId: s.project.id, type: 'plan.ready', message: 'Old plan ready' });
-    expect((await s.app.inject({ method: 'POST', url: `${s.url}/plan/approve` })).statusCode).toBe(409);
-    for (const status of ['active', 'done'] as const) {
-      const project = s.store.createProject({
-        name: status,
-        brief: 'Already approved',
-        repo: `me/${status}`,
-      });
-      ensureTeam(s.store, project);
-      s.store.createTask({ projectId: project.id, title: 'An old question?', status: 'ready' });
-      s.store.updateProject(project.id, { status });
-    }
+    await s.engine.planner.generate(s.project.id);
+    const title = 'Should we support CSV export?';
+    const created = await s.app.inject({ method: 'POST', url: `${s.url}/tasks`, payload: { title } });
+    expect(created.statusCode).toBe(201);
+    const tasks = s.store.listTasks(s.project.id);
     s.engine.dispatcher.recover();
-    expect(s.store.getProject(s.project.id)!.status).toBe('plan_waiting');
-    expect(s.store.getTask(task.id)!.title).toBe('Which authentication provider?');
-    expect(s.store.listAgents(s.project.id).find((a) => a.role === 'planner')!.status).toBe('waiting');
-    const messages = s.store.listPlanMessages(s.project.id);
-    const notifications = s.store.listPlannerNotifications();
-    expect(messages).toHaveLength(2);
-    expect(notifications).toMatchObject([{ kind: 'question' }]);
-    s.engine.dispatcher.recover();
-    expect(s.store.listPlanMessages(s.project.id)).toEqual(messages);
-    expect(s.store.listPlannerNotifications()).toEqual(notifications);
-    for (const project of s.store.listProjects().filter((p) => p.id !== s.project.id)) {
-      expect(project.status).toBe(project.name);
-      expect(s.store.listPlanMessages(project.id)).toHaveLength(1);
+    expect(s.store.getProject(s.project.id)!.status).toBe('plan_review');
+    expect(s.store.isPlanWaiting(s.project.id)).toBe(false);
+    s.setReply(() => JSON.stringify({ status: 'ready', message: 'The saved plan is unchanged.' }));
+    await s.send('Is the plan ready?');
+    await s.finished();
+    expect(s.store.getProject(s.project.id)!.status).toBe('plan_review');
+    expect(s.store.listTasks(s.project.id)).toEqual(tasks);
+    s.setReply(() =>
+      JSON.stringify({
+        status: 'ready',
+        message: 'Renamed the milestone and kept your task.',
+        milestones: [
+          {
+            title: 'Updated release',
+            tasks: tasks.map((task, i) => ({
+              key: `t${i}`,
+              title: task.title,
+              body: task.body,
+              acceptanceCriteria: task.acceptanceCriteria,
+              dependsOn: [],
+            })),
+          },
+        ],
+      }),
+    );
+    await s.send('Rename the milestone; keep all tasks.');
+    await s.finished();
+    expect(s.store.getProject(s.project.id)!.status).toBe('plan_review');
+    expect(s.store.listTasks(s.project.id).map((task) => task.title)).toContain(title);
+    expect((await s.app.inject({ method: 'POST', url: `${s.url}/plan/approve` })).statusCode).toBe(200);
+    expect(s.github.snapshot('me/editor').issues.map((issue) => issue.title)).toContain(title);
+  });
+
+  it('revises tasks at the manual edit limits without truncating their contents', async () => {
+    const s = await setup();
+    await s.engine.planner.generate(s.project.id);
+    const task = s.store.listTasks(s.project.id)[0]!;
+    const body = 'x'.repeat(20000);
+    const acceptanceCriteria = Array.from({ length: 30 }, (_, i) =>
+      i === 0 ? '' : `${i}: ${'y'.repeat(490)}`,
+    );
+    expect(
+      (
+        await s.app.inject({
+          method: 'PATCH',
+          url: `/api/tasks/${task.id}`,
+          payload: { body, acceptanceCriteria },
+        })
+      ).statusCode,
+    ).toBe(200);
+    for (const payload of [
+      { body: `${body}x` },
+      { acceptanceCriteria: [...acceptanceCriteria, 'extra'] },
+      { acceptanceCriteria: ['x'.repeat(501)] },
+    ]) {
+      expect(
+        (await s.app.inject({ method: 'PATCH', url: `/api/tasks/${task.id}`, payload })).statusCode,
+      ).toBe(400);
     }
     s.setReply(() =>
-      JSON.stringify({ status: 'needs_input', message: 'What is the authentication budget?' }),
+      JSON.stringify({
+        status: 'ready',
+        message: 'Renamed the milestone.',
+        milestones: [
+          {
+            ...initialPlan.milestones[0],
+            title: 'Edited release',
+            tasks: [
+              { ...initialPlan.milestones[0]!.tasks[0], body, acceptanceCriteria },
+              initialPlan.milestones[0]!.tasks[1],
+            ],
+          },
+        ],
+      }),
     );
-    await s.send('Use Auth0.');
+    await s.send('Rename the milestone and preserve my edits.');
     await s.finished();
-    expect(s.store.getProject(s.project.id)!.status).toBe('plan_waiting');
-    expect(s.store.listPlanMessages(s.project.id).at(-1)!.content).toBe('What is the authentication budget?');
-    expect(s.store.listPlannerNotifications()).toMatchObject([
-      { kind: 'question', message: 'What is the authentication budget?' },
-    ]);
-    expect(s.store.getTask(task.id)!.title).toBe('Which authentication provider?');
+    expect(s.store.getProject(s.project.id)!.status).toBe('plan_review');
+    expect(s.store.listTasks(s.project.id)[0]).toMatchObject({ body, acceptanceCriteria });
+    expect(s.store.listMilestones(s.project.id)[0]!.title).toBe('Edited release');
   });
 
   it('backfills older conversations with one first brief and preserves its history when the brief changes', () => {
@@ -454,8 +500,17 @@ describe('planner conversation', () => {
       return publish(id);
     });
     const approving = s.app.inject({ method: 'POST', url: `${s.url}/plan/approve` }).then((res) => res);
-    await vi.waitFor(() => expect(s.store.getProject(s.project.id)!.status).toBe('planning'));
+    await vi.waitFor(() => expect(s.store.getProject(s.project.id)!.status).toBe('publishing'));
     expect((await s.send('Replace all tasks')).statusCode).toBe(409);
+    const task = s.store.listTasks(s.project.id)[0]!;
+    for (const request of [
+      { method: 'POST' as const, url: `${s.url}/plan` },
+      { method: 'POST' as const, url: `${s.url}/tasks`, payload: { title: 'New task' } },
+      { method: 'PATCH' as const, url: `/api/tasks/${task.id}`, payload: { title: 'Edit' } },
+      { method: 'DELETE' as const, url: `/api/tasks/${task.id}` },
+      { method: 'PATCH' as const, url: s.url, payload: { brief: 'Changed brief' } },
+    ])
+      expect((await s.app.inject(request)).statusCode).toBe(409);
     expect((await s.app.inject({ method: 'POST', url: `${s.url}/plan/approve` })).statusCode).toBe(409);
     release();
     expect((await approving).statusCode).toBe(200);
@@ -483,6 +538,30 @@ describe('planner conversation', () => {
     expect((await s.app.inject({ method: 'POST', url: `${s.url}/plan` })).statusCode).toBe(409);
     expect((await s.app.inject({ method: 'POST', url: `${s.url}/plan/approve` })).statusCode).toBe(200);
     expect(s.store.listTasks(s.project.id)).toHaveLength(2);
+  });
+
+  it('recovers interrupted approval separately and retries only the unpublished tasks', async () => {
+    const s = await setup();
+    await s.engine.planner.generate(s.project.id);
+    const [first, second] = s.store.listTasks(s.project.id);
+    await s.engine.tracker.publishTask(first!.id);
+    s.store.updateTask(first!.id, { status: 'ready' });
+    s.store.updateProject(s.project.id, { status: 'publishing' });
+    const messages = s.store.listPlanMessages(s.project.id);
+    const requests = s.requests.length;
+    s.engine.dispatcher.recover();
+    expect(s.store.getProject(s.project.id)).toMatchObject({ status: 'plan_review', running: false });
+    expect(s.store.getTask(first!.id)!.status).toBe('ready');
+    expect(s.store.getTask(second!.id)!.status).toBe('draft');
+    expect(s.store.listPlanMessages(s.project.id)).toEqual(messages);
+    expect(
+      s.store.listPlannerNotifications().find((notification) => notification.kind === 'error')?.message,
+    ).toContain('retry approval to publish the remaining tasks');
+    expect((await s.send('Replace tasks')).statusCode).toBe(409);
+    expect((await s.app.inject({ method: 'POST', url: `${s.url}/plan/approve` })).statusCode).toBe(200);
+    expect(s.github.snapshot('me/editor').issues).toHaveLength(2);
+    expect(s.requests).toHaveLength(requests);
+    expect(s.store.getProject(s.project.id)!.status).toBe('active');
   });
 
   it('validates messages and project existence without changing the conversation', async () => {
@@ -559,6 +638,34 @@ describe('planner conversation', () => {
 });
 
 describe('plan Markdown download', () => {
+  it('numbers tasks in displayed milestone order and uses those numbers for dependencies', async () => {
+    const s = await setup();
+    const first = s.store.createMilestone(s.project.id, 'First', 0);
+    const second = s.store.createMilestone(s.project.id, 'Second', 1);
+    const later = s.store.createTask({
+      projectId: s.project.id,
+      milestoneId: second.id,
+      title: 'Later milestone task',
+    });
+    const early = s.store.createTask({
+      projectId: s.project.id,
+      milestoneId: first.id,
+      title: 'Added to first milestone',
+    });
+    const other = s.store.createTask({ projectId: s.project.id, title: 'Ungrouped task' });
+    s.store.updateTask(later.id, { dependsOn: [early.id] });
+    s.store.updateTask(other.id, { dependsOn: [later.id] });
+    const res = await s.app.inject(`${s.url}/plan.md`);
+    expect(res.statusCode).toBe(200);
+    expect(res.body.match(/^### T\d+\..*$/gm)).toEqual([
+      '### T1. Added to first milestone',
+      '### T2. Later milestone task',
+      '### T3. Ungrouped task',
+    ]);
+    expect(res.body).toContain('**Depends on:** T1: Added to first milestone');
+    expect(res.body).toContain('**Depends on:** T2: Later milestone task');
+  });
+
   it('exports the current manual edits, acceptance criteria and named dependencies', async () => {
     const s = await setup();
     await s.engine.planner.generate(s.project.id);

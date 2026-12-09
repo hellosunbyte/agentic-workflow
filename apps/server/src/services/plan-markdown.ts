@@ -4,7 +4,6 @@ const inline = (text: string) => text.replace(/[\r\n]+/g, ' ').replace(/[\\`*_{}
 
 /** Render the current stored plan, so exports include manual task edits and revisions. */
 export function planMarkdown(project: Project, milestones: Milestone[], tasks: Task[]): string {
-  const refs = new Map(tasks.map((task, i) => [task.id, `T${i + 1}`]));
   const lines = [
     `# ${inline(project.name)} — Plan`,
     '',
@@ -22,6 +21,7 @@ export function planMarkdown(project: Project, milestones: Milestone[], tasks: T
   }));
   const ungrouped = tasks.filter((t) => !milestones.some((m) => m.id === t.milestoneId));
   if (ungrouped.length) groups.push({ title: 'Other tasks', tasks: ungrouped });
+  const refs = new Map(groups.flatMap((group) => group.tasks).map((task, i) => [task.id, `T${i + 1}`]));
   for (const group of groups.filter((g) => g.tasks.length)) {
     lines.push(`## ${inline(group.title)}`, '');
     for (const task of group.tasks) {

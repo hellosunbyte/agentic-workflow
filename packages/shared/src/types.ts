@@ -20,7 +20,15 @@ export interface ProviderChoice {
 }
 
 export type ProjectStatus =
-  'draft' | 'discussion' | 'discussing' | 'planning' | 'plan_waiting' | 'plan_review' | 'active' | 'done';
+  | 'draft'
+  | 'discussion'
+  | 'discussing'
+  | 'planning'
+  | 'plan_waiting'
+  | 'plan_review'
+  | 'publishing'
+  | 'active'
+  | 'done';
 
 export interface MergeRules {
   /** Auto-merge when tests pass, the reviewer approves and the change is low risk. */
