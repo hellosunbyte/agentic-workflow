@@ -605,6 +605,14 @@ export class Store {
       .run(nowIso(), id);
   }
 
+  reopenDecision(id: string): void {
+    this.db
+      .prepare(
+        "UPDATE decisions SET status='open', answer=NULL, answered_at=NULL WHERE id=? AND status='answered'",
+      )
+      .run(id);
+  }
+
   /* ---------------- runs & costs ---------------- */
 
   startRun(input: Pick<Run, 'projectId' | 'agentId' | 'taskId' | 'role' | 'provider' | 'model'>): Run {
