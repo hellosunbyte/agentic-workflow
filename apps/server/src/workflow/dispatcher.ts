@@ -127,6 +127,13 @@ export class Dispatcher {
     return this.busy.has(agentId);
   }
 
+  async cancelTask(taskId: string) {
+    const agentId = this.busyTasks.get(taskId);
+    if (!agentId) return;
+    this.runner.cancel(agentId);
+    await this.busy.get(agentId);
+  }
+
   private launch(agent: Agent, task: Task, work: () => Promise<void>) {
     this.busyTasks.set(task.id, agent.id);
     const p = work()

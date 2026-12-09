@@ -230,18 +230,21 @@ describe('API', () => {
     expect((await app.inject({ method: 'DELETE', url: `/api/tasks/${live.id}` })).statusCode).toBe(409);
   });
 
-  it('cancels queued tasks through the engine', async () => {
-    const { ctx, app } = await setup();
-    const cancelled: string[] = [];
-    ctx.hooks.cancelTask = async (id) => {
-      cancelled.push(id);
-      ctx.store.updateTask(id, { status: 'cancelled' });
-    };
-    const p = ctx.store.createProject({ name: 'X', brief: 'x', repo: 'me/x' });
-    const t = ctx.store.createTask({ projectId: p.id, title: 'A', status: 'ready' });
-    const res = await app.inject({ method: 'POST', url: `/api/tasks/${t.id}/cancel` });
-    expect(res.json().status).toBe('cancelled');
-    expect(cancelled).toEqual([t.id]);
-    expect((await app.inject({ method: 'POST', url: `/api/tasks/${t.id}/cancel` })).statusCode).toBe(409);
-  });
+  it.each(['ready', 'coding', 'qa', 'review', 'waiting'] as const)(
+    'cancels %s tasks through the engine',
+    async (status) => {
+      const { ctx, app } = await setup();
+      const cancelled: string[] = [];
+      ctx.hooks.cancelTask = async (id) => {
+        cancelled.push(id);
+        ctx.store.updateTask(id, { status: 'cancelled' });
+      };
+      const p = ctx.store.createProject({ name: 'X', brief: 'x', repo: 'me/x' });
+      const t = ctx.store.createTask({ projectId: p.id, title: 'A', status });
+      const res = await app.inject({ method: 'POST', url: `/api/tasks/${t.id}/cancel` });
+      expect(res.json().status).toBe('cancelled');
+      expect(cancelled).toEqual([t.id]);
+      expect((await app.inject({ method: 'POST', url: `/api/tasks/${t.id}/cancel` })).statusCode).toBe(409);
+    },
+  );
 });

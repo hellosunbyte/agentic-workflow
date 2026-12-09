@@ -234,6 +234,16 @@ export async function apiRoutes(app: FastifyInstance, ctx: AppContext) {
 
   /* ---------- plan ---------- */
 
+  app.post<{ Params: { id: string } }>('/api/projects/:id/plan/stop', async (req, reply) => {
+    const project = store.getProject(req.params.id);
+    if (!project) return notFound(reply, 'Project');
+    if (!['planning', 'discussing'].includes(project.status))
+      return reply.code(409).send({ error: 'The planner is not running' });
+    if (!hooks.stopPlanner) return reply.code(501).send({ error: 'Not available' });
+    await hooks.stopPlanner(project.id);
+    return summary(project.id);
+  });
+
   app.get('/api/planner/notifications', async () => store.listPlannerNotifications());
 
   app.get<{ Params: { id: string } }>('/api/projects/:id/plan/messages', async (req, reply) => {
@@ -415,8 +425,8 @@ export async function apiRoutes(app: FastifyInstance, ctx: AppContext) {
   app.post<{ Params: { id: string } }>('/api/tasks/:id/cancel', async (req, reply) => {
     const task = store.getTask(req.params.id);
     if (!task) return notFound(reply, 'Task');
-    if (!['ready', 'waiting'].includes(task.status))
-      return reply.code(409).send({ error: 'Only queued tasks or tasks waiting on you can be cancelled' });
+    if (!['ready', 'waiting', 'coding', 'qa', 'review'].includes(task.status))
+      return reply.code(409).send({ error: 'Only unfinished published tasks can be cancelled' });
     if (!hooks.cancelTask) return reply.code(501).send({ error: 'Not available' });
     await hooks.cancelTask(task.id);
     return store.getTask(task.id);

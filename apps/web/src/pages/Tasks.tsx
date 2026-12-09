@@ -327,7 +327,7 @@ function TaskDetail({ task }: { task: Task }) {
             </button>
           </>
         )}
-        {(task.status === 'ready' || task.status === 'waiting') && (
+        {['ready', 'waiting', 'coding', 'qa', 'review'].includes(task.status) && (
           <button
             type="button"
             className="btn danger"

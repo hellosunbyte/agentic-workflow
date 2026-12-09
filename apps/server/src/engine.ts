@@ -43,9 +43,25 @@ export function createEngine(
     },
     onProjectResumed: () => dispatcher.kick(),
     createIssueForTask: (taskId) => tracker.publishTask(taskId),
+    stopPlanner: async (projectId) => {
+      const agent = store.listAgents(projectId).find((a) => a.role === 'planner');
+      if (agent) {
+        runner.cancel(agent.id);
+        await runner.wait(agent.id);
+      }
+    },
     cancelTask: async (taskId) => {
       const task = store.getTask(taskId)!;
       const project = store.getProject(task.projectId)!;
+      // Reserve cancellation before awaiting cleanup, so the dispatcher cannot restart this task.
+      store.updateTask(task.id, { status: 'cancelled', resumeStatus: null });
+      for (const agent of store.listAgents(project.id)) {
+        if (agent.currentTaskId === task.id) runner.cancel(agent.id);
+      }
+      await dispatcher.cancelTask(task.id);
+      for (const agent of store.listAgents(project.id)) {
+        if (agent.currentTaskId === task.id) await runner.wait(agent.id);
+      }
       for (const d of store.listDecisions({ projectId: project.id, status: 'open' })) {
         if (d.taskId === task.id) store.cancelDecision(d.id);
       }
@@ -54,7 +70,8 @@ export function createEngine(
           store.updateAgent(a.id, { status: 'idle', currentTaskId: null, activity: '' });
         }
       }
-      if (task.prNumber) await github.closePullRequest(project.repo, task.prNumber).catch(() => undefined);
+      const fresh = store.getTask(task.id)!;
+      if (fresh.prNumber) await github.closePullRequest(project.repo, fresh.prNumber).catch(() => undefined);
       await tracker.setStatus(task.id, 'cancelled', { resumeStatus: null });
       store.addEvent({
         projectId: project.id,
@@ -82,6 +99,7 @@ export function createEngine(
     },
     async stop() {
       await dispatcher.stop();
+      for (const project of store.listProjects()) await runner.waitProject(project.id);
     },
   };
 }
