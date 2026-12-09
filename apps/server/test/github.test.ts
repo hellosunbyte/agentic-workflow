@@ -17,6 +17,23 @@ afterEach(() => {
 });
 
 describe('FakeGitHub', () => {
+  it('accepts a PR whose changes are already present on base without an empty commit', async () => {
+    const gh = new FakeGitHub(tmp());
+    const repo = 'me/already-merged';
+    const work = tmp();
+    await git(['clone', '--quiet', await gh.cloneUrl(repo), work]);
+    await git(['checkout', '-b', 'task/already-done'], work);
+    const pr = await gh.createPullRequest(repo, {
+      head: 'task/already-done',
+      base: 'main',
+      title: 'Done',
+      body: '',
+    });
+    await git(['push', '--quiet', 'origin', 'task/already-done'], work);
+    expect(await gh.mergePullRequest(repo, pr.number, 'Done')).toMatchObject({ merged: true });
+    expect(gh.snapshot(repo).issues[0]!.state).toBe('closed');
+  });
+
   it('tracks issues, labels, PRs and merges with real git', async () => {
     const gh = new FakeGitHub(tmp());
     const repo = 'me/game';

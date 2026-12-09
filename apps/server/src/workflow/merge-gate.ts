@@ -119,7 +119,9 @@ export class MergeGate {
   async merge(task: Task, by: 'auto' | 'you'): Promise<boolean> {
     const project = this.store.getProject(task.projectId)!;
     const result = await this.github.mergePullRequest(project.repo, task.prNumber!, task.title);
-    if (!result.merged && result.needsYou) {
+    const rounds = task.reviewRounds + 1;
+    if (!result.merged && !result.needsYou) this.store.updateTask(task.id, { reviewRounds: rounds });
+    if (!result.merged && (result.needsYou || rounds >= project.settings.mergeRules.maxReviewRounds)) {
       // Nothing the developer can fix (e.g. your uncommitted changes in a local folder): ask you.
       await this.tracker.setStatus(task.id, 'waiting', { resumeStatus: 'review' });
       this.store.addEvent({
@@ -136,9 +138,9 @@ export class MergeGate {
         from: 'Merge gate',
         ref: `PR #${task.prNumber}`,
         title: `PR #${task.prNumber} is ready but can't be merged yet`,
-        context: `${result.message}, then choose Merge now. Nothing in your folder was changed.`,
+        context: `${result.message}. Resolve the merge blocker, then retry. Automatic conflict rework is limited to ${project.settings.mergeRules.maxReviewRounds} rounds.`,
         options: [
-          { label: 'Merge now', detail: 'You have committed or stashed your changes.', action: 'merge' },
+          { label: 'Merge now', detail: 'Retry after resolving the merge blocker.', action: 'merge' },
           { label: 'Close the PR', detail: 'Drop the change and close the task.', action: 'close_pr' },
         ],
         recommended: 0,
