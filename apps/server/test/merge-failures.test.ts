@@ -78,6 +78,7 @@ describe('merge failure routing', () => {
     const gate = new MergeGate(store, github, new Tracker(store, github));
     await gate.merge(store.getTask(task.id)!, 'auto');
     expect(store.getTask(task.id)!.status).toBe('ready');
+    store.updateTask(task.id, { status: 'review' });
     await gate.merge(store.getTask(task.id)!, 'auto');
     expect(store.getTask(task.id)!.status).toBe('waiting');
     expect(store.listDecisions({ status: 'open' })).toHaveLength(1);

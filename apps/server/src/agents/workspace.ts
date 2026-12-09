@@ -39,6 +39,13 @@ export class Workspace {
     return path.join(this.root(projectId), 'main');
   }
 
+  async removeProject(projectId: string) {
+    await this.withLock(projectId, async () => {
+      fs.rmSync(this.root(projectId), { recursive: true, force: true });
+    });
+    this.locks.delete(projectId);
+  }
+
   /** Clones the repo (first time) or fast-forwards the main checkout to origin/<base>. */
   async sync(project: Project): Promise<string> {
     return this.withLock(project.id, () => this.syncUnlocked(project));

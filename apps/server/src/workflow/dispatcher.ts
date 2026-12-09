@@ -17,6 +17,8 @@ export class Dispatcher {
   private ticking = false;
   private busy = new Map<string, Promise<void>>();
   private busyTasks = new Map<string, string>();
+  private suspended = new Set<string>();
+  private dispatching = new Map<string, Promise<void>>();
   private budgetWarned = new Set<string>();
 
   constructor(
@@ -134,6 +136,18 @@ export class Dispatcher {
     await this.busy.get(agentId);
   }
 
+  async cancelProject(projectId: string) {
+    this.suspended.add(projectId);
+    this.runner.cancelProject(projectId);
+    await this.dispatching.get(projectId);
+    const agents = this.store.listAgents(projectId);
+    await Promise.allSettled(agents.map((a) => this.busy.get(a.id)));
+  }
+
+  releaseProject(projectId: string) {
+    this.suspended.delete(projectId);
+  }
+
   private launch(agent: Agent, task: Task, work: () => Promise<void>) {
     this.busyTasks.set(task.id, agent.id);
     const p = work()
@@ -147,8 +161,20 @@ export class Dispatcher {
   }
 
   async dispatch(project: Project) {
+    if (this.suspended.has(project.id)) return;
+    const pending = this.dispatchProject(project);
+    this.dispatching.set(project.id, pending);
+    try {
+      await pending;
+    } finally {
+      this.dispatching.delete(project.id);
+    }
+  }
+
+  private async dispatchProject(project: Project) {
     if (!project.running || project.status !== 'active') return;
     await this.gate.recheck(project.id);
+    if (this.suspended.has(project.id) || !this.store.getProject(project.id)?.running) return;
 
     const tasks = this.store.listTasks(project.id);
     const agents = this.store.listAgents(project.id);

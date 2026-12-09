@@ -134,6 +134,21 @@ function notFound(reply: FastifyReply, what: string) {
 
 export async function apiRoutes(app: FastifyInstance, ctx: AppContext) {
   const { store, hooks } = ctx;
+  app.addHook('preHandler', async (req, reply) => {
+    if (req.method === 'GET') return;
+    const id = (req.params as { id?: string }).id;
+    if (!id) return;
+    const url = req.routeOptions.url ?? '';
+    const projectId = url.startsWith('/api/projects/')
+      ? id
+      : url.startsWith('/api/tasks/')
+        ? store.getTask(id)?.projectId
+        : url.startsWith('/api/decisions/')
+          ? store.getDecision(id)?.projectId
+          : undefined;
+    if (projectId && hooks.isProjectDeleting?.(projectId))
+      return reply.code(409).send({ error: 'Project deletion is in progress' });
+  });
 
   const summary = (id: string): ProjectSummary => ({
     ...store.getProject(id)!,
@@ -228,7 +243,8 @@ export async function apiRoutes(app: FastifyInstance, ctx: AppContext) {
 
   app.delete<{ Params: { id: string } }>('/api/projects/:id', async (req, reply) => {
     if (!store.getProject(req.params.id)) return notFound(reply, 'Project');
-    store.deleteProject(req.params.id);
+    if (hooks.deleteProject) await hooks.deleteProject(req.params.id);
+    else store.deleteProject(req.params.id);
     return reply.code(204).send();
   });
 

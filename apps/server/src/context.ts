@@ -16,6 +16,8 @@ export interface EngineHooks {
   createIssueForTask?(taskId: string): Promise<void>;
   cancelTask?(taskId: string): Promise<void>;
   stopPlanner?(projectId: string): Promise<void>;
+  deleteProject?(projectId: string): Promise<void>;
+  isProjectDeleting?(projectId: string): boolean;
   sendTestMessage?(): Promise<void>;
   telegramEnabled?(): boolean;
 }

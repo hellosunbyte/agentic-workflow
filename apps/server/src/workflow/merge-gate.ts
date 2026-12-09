@@ -10,6 +10,8 @@ import { qaRework } from './rework';
  * PR for you as a decision. PRs waiting on CI are re-checked by the dispatcher.
  */
 export class MergeGate {
+  private checking = new Map<string, Promise<void>>();
+  private merging = new Map<string, Promise<boolean>>();
   constructor(
     private store: Store,
     private github: GitHubClient,
@@ -18,6 +20,18 @@ export class MergeGate {
   ) {}
 
   async handle(task: Task, review: ReviewOutput): Promise<void> {
+    const existing = this.checking.get(task.id);
+    if (existing) return existing;
+    const pending = this.handleOnce(task, review);
+    this.checking.set(task.id, pending);
+    try {
+      await pending;
+    } finally {
+      this.checking.delete(task.id);
+    }
+  }
+
+  private async handleOnce(task: Task, review: ReviewOutput): Promise<void> {
     const project = this.store.getProject(task.projectId)!;
     if (!task.prNumber) return;
     const expired =
@@ -28,6 +42,7 @@ export class MergeGate {
           this.github.getPullRequestFiles(project.repo, task.prNumber),
           this.github.getChecks(project.repo, task.prNumber),
         ]);
+    if (this.store.getTask(task.id)?.status !== 'review') return;
     const decision = expired
       ? { action: 'hold' as const, reasons: ['CI did not finish before the wait timeout'] }
       : evaluateMerge(project.settings.mergeRules, {
@@ -117,8 +132,28 @@ export class MergeGate {
   }
 
   async merge(task: Task, by: 'auto' | 'you'): Promise<boolean> {
+    const existing = this.merging.get(task.id);
+    if (existing) return existing;
+    const pending = this.mergeOnce(task, by);
+    this.merging.set(task.id, pending);
+    try {
+      return await pending;
+    } finally {
+      this.merging.delete(task.id);
+    }
+  }
+
+  async wait(taskId: string) {
+    await Promise.allSettled([this.checking.get(taskId), this.merging.get(taskId)]);
+  }
+
+  private async mergeOnce(task: Task, by: 'auto' | 'you'): Promise<boolean> {
+    const fresh = this.store.getTask(task.id);
+    if (!fresh || !['review', 'waiting'].includes(fresh.status)) return false;
+    task = fresh;
     const project = this.store.getProject(task.projectId)!;
     const result = await this.github.mergePullRequest(project.repo, task.prNumber!, task.title);
+    if (!result.merged && this.store.getTask(task.id)?.status === 'cancelled') return false;
     const rounds = task.reviewRounds + 1;
     if (!result.merged && !result.needsYou) this.store.updateTask(task.id, { reviewRounds: rounds });
     if (!result.merged && (result.needsYou || rounds >= project.settings.mergeRules.maxReviewRounds)) {
