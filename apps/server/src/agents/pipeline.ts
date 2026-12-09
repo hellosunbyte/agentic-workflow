@@ -229,7 +229,7 @@ export class Pipeline {
         this.store.updateAgent(agent.id, {
           activity: `Testing ${ref(task)} · running ${project.settings.testCommand}`,
         });
-        const r = await runCommand(project.settings.testCommand, dir);
+        const r = await runCommand(project.settings.testCommand, dir, { signal });
         signal.throwIfAborted();
         testsFailed = r.code !== 0;
         testOutput = `$ ${project.settings.testCommand}\n${r.output}\n[exit ${r.timedOut ? 'timeout' : r.code}]`;
@@ -379,9 +379,12 @@ export class Pipeline {
   /* -------------------------------- helpers -------------------------------- */
 
   private async setup(project: Project, dir: string, agent: Agent) {
+    const signal = this.runner.signal(agent.id);
+    signal?.throwIfAborted();
     if (!project.settings.setupCommand) return;
     this.store.updateAgent(agent.id, { activity: `Setting up · ${project.settings.setupCommand}` });
-    const r = await runCommand(project.settings.setupCommand, dir);
+    const r = await runCommand(project.settings.setupCommand, dir, { signal });
+    signal?.throwIfAborted();
     if (r.code !== 0)
       throw new Error(`Setup command failed (${project.settings.setupCommand}):\n${r.output.slice(-1500)}`);
   }

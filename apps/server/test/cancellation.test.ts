@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { createEngine } from '../src/engine';
 import { FakeGitHub } from '../src/github';
 import type { AgentProvider } from '../src/providers';
@@ -74,4 +74,22 @@ it('stops a planner turn without losing the saved conversation', async () => {
   expect(s.store.getProject(s.project.id)!.status).toBe('draft');
   expect(s.store.listPlanMessages(s.project.id)).toHaveLength(1);
   expect(s.store.listAgents(s.project.id).find((a) => a.role === 'planner')!.status).toBe('idle');
+});
+
+it('shutdown kills a running setup command and waits for worktree cleanup', async () => {
+  const s = setup();
+  const marker = path.join(s.config.dataDir, 'setup-started');
+  const task = s.store.createTask({ projectId: s.project.id, title: 'T' });
+  await s.engine.tracker.publishPlan(s.project.id);
+  s.store.updateProject(s.project.id, {
+    status: 'active',
+    running: true,
+    settings: { setupCommand: `touch '${marker}' && sleep 30` },
+  });
+  await s.engine.dispatcher.tick();
+  await vi.waitFor(() => expect(fs.existsSync(marker)).toBe(true));
+  await s.engine.stop();
+  expect(s.store.listRuns(s.project.id)).toHaveLength(0);
+  expect(s.store.getTask(task.id)!.status).toBe('ready');
+  expect(fs.readdirSync(path.join(s.config.dataDir, 'repos', s.project.id, 'wt'))).toEqual([]);
 });

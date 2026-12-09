@@ -14,6 +14,7 @@ export function runCommand(
   opts: { timeoutMs?: number; maxChars?: number; signal?: AbortSignal } = {},
 ): Promise<CommandResult> {
   const { timeoutMs = 15 * 60_000, maxChars = 20_000 } = opts;
+  opts.signal?.throwIfAborted();
   return new Promise((resolve) => {
     const child = spawn('bash', ['-lc', command], {
       cwd,
@@ -42,10 +43,12 @@ export function runCommand(
     opts.signal?.addEventListener('abort', kill, { once: true });
     child.on('close', (code) => {
       clearTimeout(timer);
+      opts.signal?.removeEventListener('abort', kill);
       resolve({ code, output: output.slice(-maxChars), timedOut });
     });
     child.on('error', (e) => {
       clearTimeout(timer);
+      opts.signal?.removeEventListener('abort', kill);
       resolve({ code: -1, output: String(e), timedOut });
     });
   });
