@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { OctokitGitHub } from '../src/github/octokit';
-import { FakeGitHub, Tracker } from '../src/github';
+import { FakeGitHub, Tracker, type GitHubClient } from '../src/github';
 import { MergeGate } from '../src/workflow/merge-gate';
 import { testContext } from './helpers';
 
@@ -19,6 +19,40 @@ describe('merge failure routing', () => {
       merged: false,
       needsYou: true,
     });
+  });
+
+  it('recovers a pending approval after restart and times out even when GitHub is unavailable', async () => {
+    const { store, config } = testContext();
+    const project = store.createProject({ name: 'P', brief: 'B', repo: 'me/repo' });
+    const task = store.createTask({ projectId: project.id, title: 'T', status: 'review' });
+    const review = {
+      verdict: 'approve' as const,
+      summary: 'Looks good',
+      comments: [],
+      interfaceChange: false,
+      risk: 'low' as const,
+    };
+    store.updateTask(task.id, { prNumber: 1 });
+    const github = new FakeGitHub(config.dataDir);
+    vi.spyOn(github, 'getPullRequestFiles').mockResolvedValue([]);
+    const checks = vi
+      .spyOn(github as GitHubClient, 'getChecks')
+      .mockResolvedValue({ state: 'pending', summary: 'Queued' });
+    const tracker = new Tracker(store, github);
+    await new MergeGate(store, github, tracker).handle(store.getTask(task.id)!, review);
+    const since = store.getTask(task.id)!.awaitingCiSince;
+    expect(since).toBeTruthy();
+    await new MergeGate(store, github, tracker).recheck(project.id);
+    expect(store.getTask(task.id)!.awaitingCiSince).toBe(since);
+    store.updateTask(task.id, { awaitingCiSince: new Date(0).toISOString() });
+    checks.mockRejectedValue(new Error('Offline'));
+    await new MergeGate(store, github, tracker).recheck(project.id);
+    expect(store.getTask(task.id)).toMatchObject({
+      status: 'waiting',
+      approvedReview: null,
+      awaitingCiSince: null,
+    });
+    expect(store.listDecisions({ status: 'open' })[0]!.context).toContain('timeout');
   });
 
   it.each([

@@ -10,38 +10,45 @@ import { qaRework } from './rework';
  * PR for you as a decision. PRs waiting on CI are re-checked by the dispatcher.
  */
 export class MergeGate {
-  /** taskId → the approving review, while CI is still running. */
-  readonly pending = new Map<string, ReviewOutput>();
-
   constructor(
     private store: Store,
     private github: GitHubClient,
     private tracker: Tracker,
+    private ciTimeoutMs = 60 * 60_000,
   ) {}
 
   async handle(task: Task, review: ReviewOutput): Promise<void> {
     const project = this.store.getProject(task.projectId)!;
     if (!task.prNumber) return;
-    const [files, checks] = await Promise.all([
-      this.github.getPullRequestFiles(project.repo, task.prNumber),
-      this.github.getChecks(project.repo, task.prNumber),
-    ]);
-    const decision = evaluateMerge(project.settings.mergeRules, {
-      files,
-      verdict: review.verdict,
-      interfaceChange: review.interfaceChange,
-      risk: review.risk,
-      reviewRounds: task.reviewRounds,
-      checks: checks.state,
-    });
+    const expired =
+      task.awaitingCiSince !== null && Date.now() - Date.parse(task.awaitingCiSince) >= this.ciTimeoutMs;
+    const [files, checks] = expired
+      ? [[], { state: 'pending' as const, summary: 'CI wait timed out' }]
+      : await Promise.all([
+          this.github.getPullRequestFiles(project.repo, task.prNumber),
+          this.github.getChecks(project.repo, task.prNumber),
+        ]);
+    const decision = expired
+      ? { action: 'hold' as const, reasons: ['CI did not finish before the wait timeout'] }
+      : evaluateMerge(project.settings.mergeRules, {
+          files,
+          verdict: review.verdict,
+          interfaceChange: review.interfaceChange,
+          risk: review.risk,
+          reviewRounds: task.reviewRounds,
+          checks: checks.state,
+        });
 
     switch (decision.action) {
       case 'merge':
-        this.pending.delete(task.id);
         await this.merge(task, 'auto');
         return;
       case 'wait':
-        this.pending.set(task.id, review);
+        this.store.updateTask(task.id, {
+          approvedReview: review,
+          awaitingCiSince: task.awaitingCiSince ?? new Date().toISOString(),
+        });
+        if (task.awaitingCiSince) return;
         this.store.addTimeline(
           task.id,
           'Review',
@@ -49,7 +56,6 @@ export class MergeGate {
         );
         return;
       case 'rework': {
-        this.pending.delete(task.id);
         this.store.addEvent({
           projectId: project.id,
           taskId: task.id,
@@ -60,7 +66,6 @@ export class MergeGate {
         return;
       }
       case 'hold': {
-        this.pending.delete(task.id);
         const disagree = review.verdict === 'request_changes';
         const why = decision.reasons.join('; ');
         await this.tracker.setStatus(task.id, 'waiting', { resumeStatus: 'review' });
@@ -86,7 +91,7 @@ export class MergeGate {
           title: disagree
             ? `PR #${task.prNumber}: merge despite the review?`
             : `Approve PR #${task.prNumber}: ${task.title}?`,
-          context: `${disagree ? `Review: ${review.summary}` : `Tests pass and the reviewer approved.`} Held because ${why}.`,
+          context: `Review: ${review.summary}. CI: ${checks.summary}. Held because ${why}.`,
           options: [
             { label: 'Approve and merge', detail: 'Squash-merge it now.', action: 'merge' },
             {
@@ -105,14 +110,9 @@ export class MergeGate {
 
   /** Re-evaluates PRs that were waiting for CI. */
   async recheck(projectId: string): Promise<void> {
-    for (const [taskId, review] of this.pending) {
-      const task = this.store.getTask(taskId);
-      if (!task || task.projectId !== projectId) continue;
-      if (task.status !== 'review') {
-        this.pending.delete(taskId);
-        continue;
-      }
-      await this.handle(task, review).catch(() => undefined);
+    for (const task of this.store.listTasks(projectId)) {
+      if (task.status !== 'review' || !task.approvedReview) continue;
+      await this.handle(task, task.approvedReview).catch(() => undefined);
     }
   }
 

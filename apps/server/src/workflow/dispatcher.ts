@@ -202,7 +202,7 @@ export class Dispatcher {
     // QA and review: one PR at a time each, oldest first.
     const oldest = (status: Task['status']) =>
       tasks
-        .filter((t) => t.status === status && !this.gate.pending.has(t.id) && !this.busyTasks.has(t.id))
+        .filter((t) => t.status === status && !t.approvedReview && !this.busyTasks.has(t.id))
         .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))[0];
     const qa = agents.find((a) => a.role === 'qa');
     const qaTask = oldest('qa');

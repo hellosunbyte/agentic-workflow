@@ -24,7 +24,7 @@ export function createEngine(
   const runner = new AgentRunner(store, providers, config);
   const planner = new Planner(store, runner, workspace, tracker);
   const pipeline = new Pipeline(store, runner, workspace, tracker, github);
-  const gate = new MergeGate(store, github, tracker);
+  const gate = new MergeGate(store, github, tracker, config.CI_WAIT_TIMEOUT_MS);
   pipeline.onApproved = (task, review) => gate.handle(task, review);
   const decisions = new DecisionHandler(store, tracker, github, gate);
   const dispatcher = new Dispatcher(store, runner, pipeline, gate, config.DISPATCH_INTERVAL_MS);

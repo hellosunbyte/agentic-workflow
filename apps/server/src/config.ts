@@ -15,6 +15,7 @@ const schema = z.object({
   TELEGRAM_CHAT_ID: z.string().default(''),
   APP_URL: z.string().default(''),
   DISPATCH_INTERVAL_MS: z.coerce.number().int().positive().default(5000),
+  CI_WAIT_TIMEOUT_MS: z.coerce.number().int().positive().default(60 * 60_000),
   /** `1` seeds a sample project on first start when the database is empty. */
   DEMO_SEED: z.enum(['0', '1']).default('0'),
   /**

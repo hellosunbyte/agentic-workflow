@@ -132,4 +132,6 @@ export const migrations: string[] = [
     SELECT 'brief_' || id, id, 'user', brief, created_at, 'brief' FROM projects;
   `,
   `ALTER TABLE tasks ADD COLUMN qa_failures INTEGER NOT NULL DEFAULT 0;`,
+  `ALTER TABLE tasks ADD COLUMN approved_review TEXT;
+   ALTER TABLE tasks ADD COLUMN awaiting_ci_since TEXT;`,
 ];

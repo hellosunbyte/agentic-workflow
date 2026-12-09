@@ -44,6 +44,8 @@ beforeEach(() => {
         prUrl: null,
         reviewRounds: 0,
         qaFailures: 0,
+        approvedReview: null,
+        awaitingCiSince: null,
         notes: [],
         timeline: [],
         createdAt: now,

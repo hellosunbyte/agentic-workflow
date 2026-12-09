@@ -93,6 +93,8 @@ const toTask = (r: Row): Task => ({
   prUrl: (r.pr_url as string | null) ?? null,
   reviewRounds: r.review_rounds as number,
   qaFailures: r.qa_failures as number,
+  approvedReview: json(r.approved_review, null),
+  awaitingCiSince: (r.awaiting_ci_since as string | null) ?? null,
   notes: json(r.notes, []),
   timeline: json(r.timeline, []),
   createdAt: r.created_at as string,
@@ -481,11 +483,15 @@ export class Store {
     const t = this.getTask(id);
     if (!t) throw new Error(`Task ${id} not found`);
     const n = { ...t, ...patch };
+    if (patch.status && patch.status !== 'review') {
+      n.approvedReview = null;
+      n.awaitingCiSince = null;
+    }
     this.db
       .prepare(
         `UPDATE tasks SET milestone_id=?, issue_number=?, title=?, body=?, acceptance_criteria=?, depends_on=?,
          status=?, resume_status=?, assignee_id=?, branch=?, pr_number=?, pr_url=?, review_rounds=?, notes=?,
-         qa_failures=?, updated_at=? WHERE id=?`,
+         qa_failures=?, approved_review=?, awaiting_ci_since=?, updated_at=? WHERE id=?`,
       )
       .run(
         n.milestoneId,
@@ -503,6 +509,8 @@ export class Store {
         n.reviewRounds,
         JSON.stringify(n.notes),
         n.qaFailures,
+        n.approvedReview ? JSON.stringify(n.approvedReview) : null,
+        n.awaitingCiSince,
         nowIso(),
         id,
       );
