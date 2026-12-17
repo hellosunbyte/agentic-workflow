@@ -2,13 +2,28 @@ import { Octokit } from '@octokit/rest';
 import { STATUS_LABELS } from '@control-room/shared';
 import { LABEL_COLORS, parseRepo, type GitHubClient, type IssueRef, type PrFile } from './types';
 
+const GITHUB_REQUEST_TIMEOUT_MS = 60_000;
+
 /** GitHub over a personal access token (needs repo contents, issues, pull requests, checks). */
 export class OctokitGitHub implements GitHubClient {
   readonly mode = 'live' as const;
   private octokit: Octokit;
 
   constructor(private token: string) {
-    this.octokit = new Octokit({ auth: token, userAgent: 'control-room' });
+    this.octokit = new Octokit({
+      auth: token,
+      userAgent: 'control-room',
+      // A hung request would otherwise hold merges, cancels and deletes that wait for it.
+      request: {
+        fetch: (url: string, init: RequestInit = {}) => {
+          const timeout = AbortSignal.timeout(GITHUB_REQUEST_TIMEOUT_MS);
+          return fetch(url, {
+            ...init,
+            signal: init.signal ? AbortSignal.any([init.signal, timeout]) : timeout,
+          });
+        },
+      },
+    });
   }
 
   async cloneUrl(repo: string) {

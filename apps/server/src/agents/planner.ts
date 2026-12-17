@@ -73,7 +73,7 @@ export class Planner {
       message: `${planner.name} is exploring the brief with you`,
     });
     try {
-      const cwd = await this.workspace.sync(project);
+      const cwd = await this.workspace.sync(project, signal);
       signal.throwIfAborted();
       if (!current()) return;
       const result = await this.runner.run(planner, {
@@ -159,7 +159,7 @@ export class Planner {
     });
 
     try {
-      const cwd = await this.workspace.sync(project);
+      const cwd = await this.workspace.sync(project, signal);
       signal.throwIfAborted();
       const result = await this.runner.run(planner, {
         taskId: null,

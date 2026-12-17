@@ -78,7 +78,7 @@ export class Pipeline {
     let dir: string | null = null;
     try {
       signal.throwIfAborted();
-      dir = await this.workspace.worktree(project, branch);
+      dir = await this.workspace.worktree(project, branch, signal);
       signal.throwIfAborted();
       if (task.prNumber && (await this.workspace.mergeBase(dir, project.baseBranch)) === 'conflict') {
         task = this.store.updateTask(task.id, {
@@ -105,7 +105,7 @@ export class Pipeline {
       if (out.status === 'needs_decision') {
         // Keep the work so far, ask, and move on to other work.
         await this.workspace
-          .commitAndPush(project, dir, branch, `WIP #${task.issueNumber}: ${task.title}`)
+          .commitAndPush(project, dir, branch, `WIP #${task.issueNumber}: ${task.title}`, signal)
           .catch(() => false);
         signal.throwIfAborted();
         this.store.addTimeline(task.id, 'Coding', `${agent.name} paused: needs your decision`);
@@ -138,6 +138,7 @@ export class Pipeline {
         dir,
         branch,
         `${task.title} (#${task.issueNumber})\n\n${out.summary}`.trim(),
+        signal,
       );
       signal.throwIfAborted();
       // A pushed WIP commit (from a needs_decision turn) is still new work for QA, so compare
@@ -225,7 +226,7 @@ export class Pipeline {
     this.store.addTimeline(task.id, 'QA tests', `${agent.name} is testing`);
     let dir: string | null = null;
     try {
-      dir = await this.workspace.worktree(project, task.branch!);
+      dir = await this.workspace.worktree(project, task.branch!, signal);
       signal.throwIfAborted();
       await this.setup(project, dir, agent);
       signal.throwIfAborted();
@@ -315,7 +316,7 @@ export class Pipeline {
     this.store.addTimeline(task.id, 'Review', `${agent.name} is reviewing`);
     let dir: string | null = null;
     try {
-      dir = await this.workspace.worktree(project, task.branch!);
+      dir = await this.workspace.worktree(project, task.branch!, signal);
       signal.throwIfAborted();
       const diff = await this.workspace.diff(dir, project.baseBranch);
       signal.throwIfAborted();
