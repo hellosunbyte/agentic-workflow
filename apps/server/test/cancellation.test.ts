@@ -8,6 +8,7 @@ import type { AgentProvider } from '../src/providers';
 import { ensureTeam } from '../src/services/team';
 import { testContext } from './helpers';
 import { buildApp } from '../src/app';
+import { answerDecision } from '../src/services/decisions';
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -119,6 +120,24 @@ it('project deletion waits for active task cleanup, blocks new work, and removes
   await vi.waitFor(() => expect(s.engine.hooks.isProjectDeleting!(s.project.id)).toBe(true));
   expect(s.store.getProject(s.project.id)).toBeTruthy();
   expect((await app.inject({ method: 'POST', url: `/api/tasks/${task.id}/cancel` })).statusCode).toBe(409);
+  // Callers outside HTTP (Telegram answers) are refused too.
+  expect(() => s.engine.hooks.cancelTask!(task.id)).toThrow('deletion is in progress');
+  const decision = s.store.createDecision({
+    projectId: s.project.id,
+    taskId: task.id,
+    agentId: null,
+    kind: 'merge',
+    from: 'Merge gate',
+    ref: 'PR #1',
+    title: 'Merge?',
+    context: '',
+    options: [{ label: 'Merge now', detail: '', action: 'merge' }],
+    recommended: 0,
+  });
+  await expect(answerDecision(s.store, s.engine.hooks, decision.id, 0, '', 'telegram')).rejects.toThrow(
+    'deletion is in progress',
+  );
+  expect(s.store.getDecision(decision.id)!.status).toBe('open');
   release();
   expect((await response).statusCode).toBe(204);
   expect(s.store.getProject(s.project.id)).toBeNull();

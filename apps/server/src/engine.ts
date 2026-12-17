@@ -31,6 +31,9 @@ export function createEngine(
   const deleting = new Set<string>();
   const actions = new Map<string, Set<Promise<unknown>>>();
   const track = <T>(projectId: string, action: () => Promise<T>): Promise<T> => {
+    // Covers callers that skip the HTTP guard (e.g. Telegram answers) once deletion has started.
+    if (deleting.has(projectId))
+      throw Object.assign(new Error('Project deletion is in progress'), { statusCode: 409 });
     const pending = action();
     const projectActions = actions.get(projectId) ?? new Set<Promise<unknown>>();
     actions.set(projectId, projectActions);
@@ -68,7 +71,9 @@ export function createEngine(
         runner.cancelProject(projectId);
         await dispatcher.cancelProject(projectId);
         await runner.waitProject(projectId);
-        await Promise.allSettled([...(actions.get(projectId) ?? [])]);
+        // Actions that started before `deleting` was set may still be running, so wait until none are left.
+        for (let left = actions.get(projectId); left?.size; left = actions.get(projectId))
+          await Promise.allSettled([...left]);
         await workspace.removeProject(projectId);
         store.deleteProject(projectId);
       } finally {

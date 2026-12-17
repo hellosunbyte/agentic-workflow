@@ -23,6 +23,8 @@ export async function answerDecision(
   const decision = store.getDecision(id);
   if (!decision) throw new DecisionError('Decision not found', 404);
   if (decision.status !== 'open') throw new DecisionError('Decision already answered', 409);
+  if (hooks.isProjectDeleting?.(decision.projectId))
+    throw new DecisionError('Project deletion is in progress', 409);
   const option = decision.options[optionIndex];
   if (!option) throw new DecisionError('Unknown option', 400);
   store.answerDecision(id, optionIndex, note);
