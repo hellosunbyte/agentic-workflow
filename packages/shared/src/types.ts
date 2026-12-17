@@ -128,6 +128,8 @@ export interface Task {
   prNumber: number | null;
   prUrl: string | null;
   reviewRounds: number;
+  /** Automatic merge-conflict rework attempts, counted apart from reviewer rounds. */
+  conflictRounds: number;
   /** Failed QA/CI attempts since the last explicit retry. */
   qaFailures: number;
   approvedReview: {

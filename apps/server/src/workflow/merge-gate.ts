@@ -154,8 +154,8 @@ export class MergeGate {
     const project = this.store.getProject(task.projectId)!;
     const result = await this.github.mergePullRequest(project.repo, task.prNumber!, task.title);
     if (!result.merged && this.store.getTask(task.id)?.status === 'cancelled') return false;
-    const rounds = task.reviewRounds + 1;
-    if (!result.merged && !result.needsYou) this.store.updateTask(task.id, { reviewRounds: rounds });
+    const rounds = task.conflictRounds + 1;
+    if (!result.merged && !result.needsYou) this.store.updateTask(task.id, { conflictRounds: rounds });
     if (!result.merged && (result.needsYou || rounds >= project.settings.mergeRules.maxReviewRounds)) {
       // Nothing the developer can fix (e.g. your uncommitted changes in a local folder): ask you.
       await this.tracker.setStatus(task.id, 'waiting', { resumeStatus: 'review' });

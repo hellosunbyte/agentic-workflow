@@ -69,6 +69,7 @@ export class DecisionHandler {
         await this.tracker.setStatus(task.id, 'ready', {
           resumeStatus: null,
           reviewRounds: 0,
+          conflictRounds: 0,
           qaFailures: 0,
         });
         return;

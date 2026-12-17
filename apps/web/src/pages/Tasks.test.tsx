@@ -43,6 +43,7 @@ beforeEach(() => {
         prNumber: null,
         prUrl: null,
         reviewRounds: 0,
+        conflictRounds: 0,
         qaFailures: 0,
         approvedReview: null,
         awaitingCiSince: null,

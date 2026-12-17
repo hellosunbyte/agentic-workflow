@@ -83,4 +83,15 @@ describe('merge failure routing', () => {
     expect(store.getTask(task.id)!.status).toBe('waiting');
     expect(store.listDecisions({ status: 'open' })).toHaveLength(1);
   });
+
+  it('counts conflict rework apart from reviewer rounds', async () => {
+    const { store, config } = testContext();
+    const project = store.createProject({ name: 'P', brief: 'B', repo: 'me/repo' });
+    const task = store.createTask({ projectId: project.id, title: 'T', status: 'review' });
+    store.updateTask(task.id, { prNumber: 1, reviewRounds: 1 });
+    const github = new FakeGitHub(config.dataDir);
+    vi.spyOn(github, 'mergePullRequest').mockResolvedValue({ merged: false, message: 'Conflict' });
+    await new MergeGate(store, github, new Tracker(store, github)).merge(store.getTask(task.id)!, 'auto');
+    expect(store.getTask(task.id)).toMatchObject({ status: 'ready', reviewRounds: 1, conflictRounds: 1 });
+  });
 });
