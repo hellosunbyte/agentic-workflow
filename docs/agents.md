@@ -155,27 +155,74 @@ thread reasoning settings, and Gemini through Antigravity's model slug and effor
 Changing the provider resets that role's model and effort. Mock agents have no model.
 The preset list is maintained in the app, and availability depends on the signed-in account.
 
-## Planned: any model, including local ones
+## Staff: your own agents on any model
 
-v1 supports Claude, Codex and Gemini with machine logins. The provider interface is the
-extension point for what comes next:
+**Staff** in the rail is an app-wide roster of agents you configure once and put on projects.
 
-- **Any SDK-based model**: a provider per vendor SDK (OpenAI Agents SDK, Mistral, …),
-  configured with API keys from the settings screen instead of a machine login.
-- **Local models**: an OpenAI-compatible provider pointed at Ollama, LM Studio, vLLM or llama.cpp
-  servers (`baseUrl` + model name), run through a generic coding-agent loop (read/edit files, run
-  commands) since local models don't ship their own agent runtime.
-- **Per-provider pricing** so the weekly budget is exact for every backend, and model fallbacks
-  when a provider is down or over its limits.
+**Connections** (Staff → Connections) are provider accounts: a provider, an OpenAI-compatible base
+URL and an API key. Presets cover OpenRouter, NVIDIA Build (NIM), OpenAI, Anthropic, the Google
+Gemini API, Groq, Together AI, DeepSeek, Mistral, xAI, Fireworks, Ollama and LM Studio; **Custom**
+takes any OpenAI-compatible URL (vLLM, llama.cpp, a gateway). **Test connection** lists the
+provider's models to check the key. Keys are encrypted with AES-256-GCM (`SECRETS_KEY`, or a random
+key in `DATA_DIR/secret.key`), never sent back to the browser (only the last four characters are
+shown), and given to an agent only for its own runs, not to the shell commands it runs.
 
-To add one: implement `AgentProvider`, add its id to `ProviderId` in `packages/shared/src/types.ts`,
-register it in `apps/server/src/providers/index.ts`, and add it to the provider pickers in the UI.
+**Members** have a name, a role (planner, developer, QA or reviewer), what they run on, a model and
+Markdown instructions:
+
+| Runs on                    | Connection                                    | Notes                                                                 |
+| -------------------------- | --------------------------------------------- | --------------------------------------------------------------------- |
+| API model (built-in agent) | Any connection (required)                     | Model picked from the provider's live list                            |
+| Claude Code                | None (machine sign-in), Anthropic, OpenRouter | OpenRouter runs Claude Code on its Anthropic-compatible API           |
+| Codex                      | None (machine sign-in) or OpenAI              |                                                                       |
+| Gemini (Antigravity)       | None (machine sign-in) or Gemini API          | Key passed as `GEMINI_API_KEY`; Antigravity decides whether to use it |
+| Mock                       | None                                          | Demo runs                                                             |
+
+A member's instructions are appended to the role's built-in instructions on every run, under
+"Your instructions as <name>". The role's required output format still wins on conflict, so the
+pipeline can always read the answer. Load or download them as a `.md` file, or start from a role
+template.
+
+**Putting members on a project**: tick them in **Project settings → Team from Staff**, from the
+member's **Projects** list, or pass `staffIds` when creating a project through the API. A role with
+Staff members uses only them; roles without keep the default auto-created team and the project's
+provider choice. A project has one planner; several developers, QA or reviewer members all take
+work (each QA and reviewer member takes a different PR). Members can't be removed from a project,
+have their role changed or be deleted while they are busy.
+
+### The built-in agent
+
+Models behind a plain chat API have no coding agent of their own, so Control Room drives them
+itself (`apps/server/src/providers/api.ts`): Chat Completions with tool calling, looping until the
+model answers without a tool call (at most 150 turns). The model must support tool (function) calling;
+OpenRouter's list marks models that do. Tools (`providers/api-tools.ts`):
+
+- every role: `list_files`, `read_file`, `search` (grep);
+- developer and QA (write access): also `write_file`, `edit_file` (exact, unique replacement) and
+  `run_command` (bash in the worktree, 180 s default timeout).
+
+Paths are confined to the working directory, symlinks included. Older tool output is shortened
+when the history grows past about 240k characters. Rate limits and transient errors are retried
+with backoff. Thinking effort goes out as `reasoning_effort` (OpenAI, Gemini API) or
+`reasoning.effort` (OpenRouter), with Extra high and Max sent as High.
+
+**Cost**: OpenRouter reports each request's cost, which counts toward the weekly budget exactly.
+For other providers, set the member's **Cost estimate** (USD per million input and output tokens);
+otherwise their runs count as $0. A run stops once its cost passes the project's remaining budget.
+
+## Adding a provider
+
+Implement `AgentProvider`, add its id to `ProviderId` in `packages/shared/src/types.ts`, register it
+in `apps/server/src/providers/index.ts`, and add it to the provider pickers in the UI. A new
+OpenAI-compatible service needs only a preset in `CONNECTION_PRESETS`
+(`packages/shared/src/staff.ts`).
 
 ## Safety
 
 Developer and QA agents can run any command inside their worktree with your user's permissions
 (the Claude provider runs with permissions bypassed; Codex uses its `workspace-write` sandbox;
-Gemini automatically approves tools for developer and QA runs).
+Gemini automatically approves tools for developer and QA runs; the built-in API agent's
+`run_command` runs bash in the worktree, while its file tools can't leave it).
 Run Control Room on a machine or VM dedicated to it, with a GitHub token scoped to the project
 repositories only. In local folder projects the platform pushes branches and merges into
 that folder's repository (never touching uncommitted work); the folder picker lists folder names

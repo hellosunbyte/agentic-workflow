@@ -1,9 +1,95 @@
 import { useState, type FormEvent } from 'react';
-import { useNavigate } from 'react-router';
-import type { AgentRole, ProjectSettings, ProviderId } from '@control-room/shared';
+import { Link, useNavigate } from 'react-router';
+import type { AgentRole, ProjectSettings, ProviderId, StaffMember } from '@control-room/shared';
 import { useProject } from '../layouts/ProjectLayout';
 import { api } from '../lib/api';
+import { useResource } from '../lib/live';
 import { ModelSelect } from '../components/ModelSelect';
+import { Avatar } from './Staff';
+import { ROLE_OPTIONS } from '../lib/staff';
+
+/** Pick Staff members for this project; a role with members uses only them. Saves on change. */
+function TeamFromStaff() {
+  const { detail, reload } = useProject();
+  const staff = useResource<StaffMember[]>('/api/staff');
+  const [error, setError] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const projectId = detail.project.id;
+  const onTeam = new Set(detail.agents.map((a) => a.staffId).filter(Boolean));
+
+  const toggle = async (m: StaffMember, on: boolean) => {
+    setError(undefined);
+    setBusy(true);
+    let next = [...onTeam].filter((id): id is string => !!id);
+    if (on) {
+      // One planner per project: picking a planner replaces the current one.
+      if (m.role === 'planner') {
+        const planners = new Set((staff.data ?? []).filter((x) => x.role === 'planner').map((x) => x.id));
+        next = next.filter((id) => !planners.has(id));
+      }
+      next.push(m.id);
+    } else next = next.filter((id) => id !== m.id);
+    try {
+      await api.put(`/api/projects/${projectId}/staff`, { staffIds: next });
+      await Promise.all([reload(), staff.reload()]);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const members = staff.data ?? [];
+  return (
+    <section className="card stack" aria-labelledby="ps-staff">
+      <h2 id="ps-staff" className="card-title">
+        Team from Staff
+      </h2>
+      <p className="muted" style={{ margin: 0 }}>
+        Put your own agents on this project. A role with Staff members uses only them, with their model, key
+        and instructions; other roles keep the default team. A project has one planner. Changes apply right
+        away.
+      </p>
+      {staff.data && members.length === 0 && (
+        <p className="faint small" style={{ margin: 0 }}>
+          No staff yet. <Link to="/staff/members?member=new">Create a member</Link> to choose their model and
+          instructions.
+        </p>
+      )}
+      {members.length > 0 && (
+        <div className="team-roles">
+          {ROLE_OPTIONS.map(({ role, label }) => {
+            const group = members.filter((m) => m.role === role);
+            return (
+              <div key={role} className="team-role">
+                <h3>{label}</h3>
+                {group.length === 0 && <span className="faint small">None in Staff</span>}
+                {group.map((m) => (
+                  <div key={m.id} className="team-member">
+                    <label className="check">
+                      <input
+                        type="checkbox"
+                        checked={onTeam.has(m.id)}
+                        disabled={busy}
+                        onChange={(e) => void toggle(m, e.target.checked)}
+                      />
+                      <Avatar member={m} size={22} />
+                      <span>{m.name}</span>
+                    </label>
+                    <Link className="faint small" to={`/staff/members?member=${m.id}`}>
+                      Edit
+                    </Link>
+                  </div>
+                ))}
+              </div>
+            );
+          })}
+        </div>
+      )}
+      {error && <div className="error-banner">{error}</div>}
+    </section>
+  );
+}
 
 const ROLES: { role: AgentRole; label: string }[] = [
   { role: 'planner', label: 'Planner' },
@@ -25,6 +111,7 @@ export function ProjectSettingsPage() {
   const [status, setStatus] = useState<{ ok: boolean; text: string }>();
   const [busy, setBusy] = useState(false);
   const locked = p.status === 'active' || p.status === 'done';
+  const staffedRoles = new Set(detail.agents.filter((a) => a.staffId).map((a) => a.role));
 
   const rule = <K extends keyof ProjectSettings['mergeRules']>(k: K, v: ProjectSettings['mergeRules'][K]) =>
     setS((x) => ({ ...x, mergeRules: { ...x.mergeRules, [k]: v } }));
@@ -158,58 +245,78 @@ export function ProjectSettingsPage() {
               />
             </label>
           </div>
+          {staffedRoles.has('developer') && (
+            <p className="hint faint small" style={{ margin: 0 }}>
+              Developers come from Staff, so the developer count applies only if you remove them.
+            </p>
+          )}
           <div className="grid-2 providers">
-            {ROLES.map(({ role, label }) => (
-              <div key={role} className="field">
-                <span id={`prov-${role}`}>{label}</span>
-                <div className="provider-choice">
-                  <select
-                    className="select"
-                    aria-labelledby={`prov-${role}`}
-                    value={s.providers[role].provider}
-                    onChange={(e) =>
-                      setS({
-                        ...s,
-                        providers: {
-                          ...s.providers,
-                          [role]: { provider: e.target.value as ProviderId, model: '' },
-                        },
-                      })
-                    }
-                  >
-                    <option value="claude">Claude</option>
-                    <option value="codex">Codex</option>
-                    <option value="gemini">Gemini</option>
-                    <option value="mock">Mock</option>
-                  </select>
-                  <ModelSelect
-                    key={s.providers[role].provider}
-                    provider={s.providers[role].provider}
-                    label={`${label} model`}
-                    value={s.providers[role].model ?? ''}
-                    effort={s.providers[role].effort}
-                    onChange={(model, effort) =>
-                      setS({
-                        ...s,
-                        providers: {
-                          ...s.providers,
-                          [role]: {
-                            provider: s.providers[role].provider,
-                            model,
-                            ...(effort ? { effort } : {}),
-                          },
-                        },
-                      })
-                    }
-                  />
+            {ROLES.map(({ role, label }) =>
+              staffedRoles.has(role) ? (
+                <div key={role} className="field">
+                  <span>{label}</span>
+                  <span className="muted small staffed-role">
+                    From Staff:{' '}
+                    {detail.agents
+                      .filter((a) => a.role === role && a.staffId)
+                      .map((a) => a.name)
+                      .join(', ')}
+                  </span>
                 </div>
-              </div>
-            ))}
+              ) : (
+                <div key={role} className="field">
+                  <span id={`prov-${role}`}>{label}</span>
+                  <div className="provider-choice">
+                    <select
+                      className="select"
+                      aria-labelledby={`prov-${role}`}
+                      value={s.providers[role].provider}
+                      onChange={(e) =>
+                        setS({
+                          ...s,
+                          providers: {
+                            ...s.providers,
+                            [role]: { provider: e.target.value as ProviderId, model: '' },
+                          },
+                        })
+                      }
+                    >
+                      <option value="claude">Claude</option>
+                      <option value="codex">Codex</option>
+                      <option value="gemini">Gemini</option>
+                      <option value="mock">Mock</option>
+                    </select>
+                    <ModelSelect
+                      key={s.providers[role].provider}
+                      provider={s.providers[role].provider}
+                      label={`${label} model`}
+                      value={s.providers[role].model ?? ''}
+                      effort={s.providers[role].effort}
+                      onChange={(model, effort) =>
+                        setS({
+                          ...s,
+                          providers: {
+                            ...s.providers,
+                            [role]: {
+                              provider: s.providers[role].provider,
+                              model,
+                              ...(effort ? { effort } : {}),
+                            },
+                          },
+                        })
+                      }
+                    />
+                  </div>
+                </div>
+              ),
+            )}
           </div>
           <p className="hint faint small">
             Model availability depends on your account. Choose Custom model for a model not listed.
           </p>
         </section>
+
+        <TeamFromStaff />
 
         <section className="card stack" aria-labelledby="ps-qa">
           <h2 id="ps-qa" className="card-title">

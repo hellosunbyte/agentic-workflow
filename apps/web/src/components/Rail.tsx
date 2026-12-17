@@ -1,5 +1,5 @@
-import { NavLink } from 'react-router';
-import { BellIcon, FolderIcon, GearIcon, Logo, NewProjectIcon } from './icons';
+import { NavLink, useLocation } from 'react-router';
+import { BellIcon, FolderIcon, GearIcon, Logo, NewProjectIcon, StaffIcon } from './icons';
 import { ThemeToggle } from './ThemeToggle';
 import { TerminalIcon } from './terminal/icons';
 import { TERMINAL_DRAWER_ID } from './terminal/TerminalDrawer';
@@ -24,6 +24,7 @@ export function Rail({
   terminalOpen?: boolean;
   onToggleTerminal?: () => void;
 }) {
+  const inStaff = useLocation().pathname.startsWith('/staff');
   return (
     <nav className="rail" aria-label="App">
       <NavLink to="/projects" className="rail-logo" aria-label="Control Room home">
@@ -39,6 +40,12 @@ export function Rail({
         <NewProjectIcon />
         <span className="rail-tip" aria-hidden="true">
           New project
+        </span>
+      </NavLink>
+      <NavLink to="/staff/members" className={() => cls({ isActive: inStaff })} aria-label="Staff">
+        <StaffIcon />
+        <span className="rail-tip" aria-hidden="true">
+          Staff
         </span>
       </NavLink>
       <NavLink

@@ -79,6 +79,22 @@ export const BellIcon = (p: IconProps) => (
     <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
   </Line>
 );
+/** Two people: Staff. */
+export const StaffIcon = (p: IconProps) => (
+  <Line {...p}>
+    <circle cx="9" cy="8" r="3.5" />
+    <path d="M2.5 20a6.5 6.5 0 0 1 13 0" />
+    <path d="M15.5 4.6a3.5 3.5 0 0 1 0 6.8" />
+    <path d="M18 14.2a6.5 6.5 0 0 1 3.5 5.8" />
+  </Line>
+);
+/** A key: API connections. */
+export const KeyIcon = (p: IconProps) => (
+  <Line {...p}>
+    <circle cx="7.5" cy="15.5" r="4.5" />
+    <path d="M10.7 12.3 20 3M16 7l3 3M18.5 4.5l2 2" />
+  </Line>
+);
 /** A toothed cog: settings. (Not a sun; the theme toggle has its own icons.) */
 export const GearIcon = (p: IconProps) => (
   <Line {...p}>

@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { FakeGitHub } from '../src/github';
 import { MockProvider } from '../src/providers';
 import { createEngine } from '../src/engine';
-import { ensureTeam } from '../src/services/team';
+import { ensureTeam, setProjectStaff } from '../src/services/team';
 import { git } from '../src/lib/git';
 import { testContext } from './helpers';
 
@@ -125,5 +125,44 @@ describe('Dispatcher', () => {
     s.store.updateProject(s.project.id, { running: false });
     await s.engine.dispatcher.tick();
     expect(s.store.listTasks(s.project.id).every((t) => t.status === 'ready')).toBe(true);
+  });
+
+  it('works with a team from Staff, giving each QA member a different PR', async () => {
+    const s = await setup();
+    const qa = ['Quinn', 'Rae'].map((name) =>
+      s.store.createStaff({
+        name,
+        role: 'qa',
+        title: '',
+        engine: 'mock',
+        connectionId: null,
+        model: '',
+        instructions: '',
+        pricing: { inPerMTok: 0, outPerMTok: 0 },
+      }),
+    );
+    setProjectStaff(
+      s.store,
+      s.project,
+      qa.map((m) => m.id),
+    );
+    const qaAgents = s.store.listAgents(s.project.id).filter((a) => a.role === 'qa');
+    expect(qaAgents.map((a) => a.name)).toEqual(['Quinn', 'Rae']);
+
+    // Hold several PRs in QA at once, then let one tick hand them out.
+    for (const t of s.store.listTasks(s.project.id).slice(0, 2)) s.store.updateTask(t.id, { status: 'qa' });
+    s.store.updateProject(s.project.id, { running: true });
+    const started: string[] = [];
+    const test = s.engine.pipeline.test.bind(s.engine.pipeline);
+    s.engine.pipeline.test = async (agent, task) => {
+      started.push(`${agent.name}:${task.id}`);
+      return test(agent, task);
+    };
+    s.engine.pipeline.develop = async () => undefined;
+    await s.engine.dispatcher.dispatch(s.store.getProject(s.project.id)!);
+    await s.engine.dispatcher.idle();
+    expect(started).toHaveLength(2);
+    expect(new Set(started.map((x) => x.split(':')[0]))).toEqual(new Set(['Quinn', 'Rae']));
+    expect(new Set(started.map((x) => x.split(':')[1])).size).toBe(2);
   });
 });

@@ -42,6 +42,7 @@ beforeEach(() => {
         currentTaskId: null,
         activity: '',
         statusSince: now,
+        staffId: null,
       },
     ],
     tasks: [],

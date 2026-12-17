@@ -16,6 +16,8 @@ export class Dispatcher {
   private timer: NodeJS.Timeout | null = null;
   private ticking = false;
   private busy = new Map<string, Promise<void>>();
+  /** QA/review agent id → the PR task it is working on, so two agents never take the same one. */
+  private holding = new Map<string, string>();
   private budgetWarned = new Set<string>();
 
   constructor(
@@ -118,11 +120,13 @@ export class Dispatcher {
     return this.busy.has(agentId);
   }
 
-  private launch(agent: Agent, work: () => Promise<void>) {
+  private launch(agent: Agent, work: () => Promise<void>, taskId?: string) {
+    if (taskId) this.holding.set(agent.id, taskId);
     const p = work()
       .catch((e) => console.error(`${agent.name}:`, e))
       .finally(() => {
         this.busy.delete(agent.id);
+        this.holding.delete(agent.id);
         this.kick();
       });
     this.busy.set(agent.id, p);
@@ -191,17 +195,23 @@ export class Dispatcher {
       this.launch(dev, () => this.pipeline.develop(dev, task));
     }
 
-    // QA and review: one PR at a time each, oldest first.
-    const oldest = (status: Task['status']) =>
+    // QA and review: one PR per agent, oldest first. A team can have several of each from Staff.
+    const held = new Set(this.holding.values());
+    const queue = (status: Task['status']) =>
       tasks
-        .filter((t) => t.status === status && !this.gate.pending.has(t.id))
-        .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))[0];
-    const qa = agents.find((a) => a.role === 'qa');
-    const qaTask = oldest('qa');
-    if (qa && qaTask && free(qa)) this.launch(qa, () => this.pipeline.test(qa, qaTask));
-    const reviewer = agents.find((a) => a.role === 'reviewer');
-    const reviewTask = oldest('review');
-    if (reviewer && reviewTask && free(reviewer))
-      this.launch(reviewer, () => this.pipeline.review(reviewer, reviewTask));
+        .filter((t) => t.status === status && !this.gate.pending.has(t.id) && !held.has(t.id))
+        .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt));
+    const qaQueue = queue('qa');
+    for (const qa of agents.filter((a) => a.role === 'qa' && free(a))) {
+      const task = qaQueue.shift();
+      if (!task) break;
+      this.launch(qa, () => this.pipeline.test(qa, task), task.id);
+    }
+    const reviewQueue = queue('review');
+    for (const reviewer of agents.filter((a) => a.role === 'reviewer' && free(a))) {
+      const task = reviewQueue.shift();
+      if (!task) break;
+      this.launch(reviewer, () => this.pipeline.review(reviewer, task), task.id);
+    }
   }
 }

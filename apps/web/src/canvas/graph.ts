@@ -6,10 +6,19 @@ import {
   type Agent,
   type AppEvent,
   type ProjectDetail,
+  type ProviderId,
   type Task,
   type Tone,
 } from '@control-room/shared';
 import { plural } from '../lib/format';
+
+const PROVIDER_NAME: Record<ProviderId, string> = {
+  claude: 'Claude',
+  codex: 'Codex',
+  gemini: 'Gemini',
+  api: 'API model',
+  mock: 'Mock',
+};
 
 export type Glyph = 'brief' | 'robot' | 'flask' | 'review' | 'merge' | 'flag' | 'person' | 'spark' | 'github';
 export type Shape = 'trigger' | 'agent' | 'step' | 'person' | 'sub';
@@ -238,7 +247,12 @@ export function buildGraph(detail: ProjectDetail, base: string): Graph {
       });
     }
 
-    const provider = project.settings.providers.developer;
+    const staffById = new Map((detail.staff ?? []).map((m) => [m.id, m]));
+    const staffDev = agents.find((a) => a.role === 'developer' && a.staffId && staffById.has(a.staffId));
+    const devMember = staffDev ? staffById.get(staffDev.staffId!) : undefined;
+    const provider = devMember
+      ? { provider: devMember.engine, model: devMember.model }
+      : project.settings.providers.developer;
     nodes.push({
       id: 'model',
       shape: 'sub',
@@ -246,9 +260,7 @@ export function buildGraph(detail: ProjectDetail, base: string): Graph {
       y: CY + 140,
       glyph: 'spark',
       title: 'Model',
-      subtitle:
-        provider.model ||
-        { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', mock: 'Mock' }[provider.provider],
+      subtitle: provider.model || PROVIDER_NAME[provider.provider],
       caption: 'Model',
       tone: 'idle',
       badge: null,
@@ -265,9 +277,16 @@ export function buildGraph(detail: ProjectDetail, base: string): Graph {
       tone: 'idle',
       badge: null,
     });
-    const roles = Object.entries(project.settings.providers)
-      .map(([role, c]) => `${role}: ${c.provider}${c.model ? ` (${c.model})` : ''}`)
-      .join(' · ');
+    const staffedRoles = new Set(agents.filter((a) => a.staffId).map((a) => a.role));
+    const roles = [
+      ...Object.entries(project.settings.providers)
+        .filter(([role]) => !staffedRoles.has(role as Agent['role']))
+        .map(([role, c]) => `${role}: ${c.provider}${c.model ? ` (${c.model})` : ''}`),
+      ...agents.flatMap((a) => {
+        const m = a.staffId ? staffById.get(a.staffId) : undefined;
+        return m ? [`${m.name} (${m.role}): ${m.engine}${m.model ? ` (${m.model})` : ''}`] : [];
+      }),
+    ].join(' · ');
     panels.model = {
       kind: 'Model',
       name: 'Models',

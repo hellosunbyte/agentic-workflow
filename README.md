@@ -152,6 +152,7 @@ dependencies as a Markdown file. The download reflects the latest saved edits.
 | Canvas      | The live workflow: who is working on what, what is waiting on you; click a node for more |
 | Tasks       | Every task by milestone and status, its timeline, issue and PR; add or cancel tasks      |
 | Decisions   | Questions and held PRs, with options, a recommendation and a note for the agent          |
+| Staff       | Your own agents: role, model from any provider, API key, Markdown instructions; projects |
 | Settings    | GitHub status, providers, Telegram; per project: team, budget, tests, merge rules        |
 | Terminal    | A shell on the server machine; sign in to Claude, Codex or Gemini from the browser       |
 
@@ -230,6 +231,7 @@ docs/            Agents, providers and the roadmap for other models
 
 ## Roadmap
 
-v1 is an MVP: agents run on Claude or Codex through their SDKs with subscription login. Next:
-any SDK-based model with API keys, and local models (Ollama, LM Studio, vLLM) through an
-OpenAI-compatible provider. Details in [docs/agents.md](docs/agents.md#planned-any-model-including-local-ones).
+Agents run on Claude, Codex or Gemini with the machine's login, or, through
+[Staff](docs/agents.md#staff-your-own-agents-on-any-model), on any model behind an OpenAI-compatible
+API key (OpenRouter, NVIDIA Build, OpenAI, Groq, Together, local Ollama, …). Next: per-provider
+pricing everywhere and model fallbacks. Details in [docs/agents.md](docs/agents.md).

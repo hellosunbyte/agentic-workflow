@@ -13,7 +13,7 @@ import {
   type LocalRepoCheck,
 } from '@control-room/shared';
 import type { AppContext } from '../context';
-import { ensureTeam } from '../services/team';
+import { ensureTeam, setProjectStaff } from '../services/team';
 import { answerDecision, DecisionError } from '../services/decisions';
 import { checkLocalRepo, listDirs, LocalRepoError, prepareLocalRepo } from '../services/local-repo';
 import { planFilename, planMarkdown } from '../services/plan-markdown';
@@ -83,6 +83,8 @@ const createProjectBody = z.object({
   discussFirst: z.boolean().default(false),
   /** Local folder only: `git init` it (or make the first commit) when it has no commits yet. */
   initGit: z.boolean().default(false),
+  /** Staff members on the team; roles left out get the default team. */
+  staffIds: z.array(z.string()).max(50).default([]),
 });
 
 const updateProjectBody = z.object({
@@ -160,13 +162,18 @@ export async function apiRoutes(app: FastifyInstance, ctx: AppContext) {
   app.get('/api/projects', async () => store.listProjects().map((p) => summary(p.id)));
 
   app.post('/api/projects', async (req, reply) => {
-    const { initGit, discussFirst, ...body } = createProjectBody.parse(req.body);
+    const { initGit, discussFirst, staffIds, ...body } = createProjectBody.parse(req.body);
     if (discussFirst && !hooks.discussPlan) return reply.code(501).send({ error: 'Planner not available' });
+    const missing = staffIds.find((id) => !store.getStaff(id));
+    if (missing) return reply.code(400).send({ error: 'A chosen staff member no longer exists' });
+    if (staffIds.filter((id) => store.getStaff(id)?.role === 'planner').length > 1)
+      return reply.code(400).send({ error: 'A project has one planner; pick only one' });
     const target = isLocalInput(body.repo)
       ? await prepareLocalRepo(body.repo, { baseBranch: body.baseBranch, initGit })
       : { repo: body.repo, baseBranch: body.baseBranch ?? 'main' };
     const project = store.createProject({ ...body, ...target });
-    ensureTeam(store, project);
+    if (staffIds.length) setProjectStaff(store, project, staffIds);
+    else ensureTeam(store, project);
     if (discussFirst && hooks.discussPlan) {
       store.updateProject(project.id, { status: 'discussing' });
       void hooks.discussPlan(project.id);
@@ -190,6 +197,7 @@ export async function apiRoutes(app: FastifyInstance, ctx: AppContext) {
         tasks: store.listTasks(project.id),
         decisions: store.listDecisions({ projectId: project.id }),
         events: store.listEvents(project.id, 200),
+        staff: store.listStaff().filter((m) => m.projectIds.includes(project.id)),
       };
     },
   );

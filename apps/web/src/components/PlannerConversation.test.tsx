@@ -49,6 +49,7 @@ function projectDetail(status: ProjectDetail['project']['status'] = 'plan_review
         currentTaskId: null,
         activity: '',
         statusSince: now,
+        staffId: null,
       },
     ],
     milestones: [{ id: 'm1', projectId: 'p1', title: 'First release', position: 0 }],

@@ -3,6 +3,7 @@ import type { EngineHooks } from './context';
 import type { Store } from './db/store';
 import { createGitHub, Tracker, type GitHubClient } from './github';
 import { createProviders, type ProviderRegistry } from './providers';
+import type { Secrets } from './lib/secrets';
 import { AgentRunner } from './agents/runner';
 import { Planner } from './agents/planner';
 import { Workspace } from './agents/workspace';
@@ -15,13 +16,13 @@ import { DecisionHandler } from './workflow/decision-handler';
 export function createEngine(
   config: Config,
   store: Store,
-  deps: { github?: GitHubClient; providers?: ProviderRegistry } = {},
+  deps: { github?: GitHubClient; providers?: ProviderRegistry; secrets?: Secrets } = {},
 ) {
   const github = deps.github ?? createGitHub(config);
   const providers = deps.providers ?? createProviders();
   const tracker = new Tracker(store, github);
   const workspace = new Workspace(config.dataDir, github);
-  const runner = new AgentRunner(store, providers, config);
+  const runner = new AgentRunner(store, providers, config, deps.secrets);
   const planner = new Planner(store, runner, workspace, tracker);
   const pipeline = new Pipeline(store, runner, workspace, tracker, github);
   const gate = new MergeGate(store, github, tracker);

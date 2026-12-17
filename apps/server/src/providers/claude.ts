@@ -1,11 +1,32 @@
 import { query, type Options } from '@anthropic-ai/claude-agent-sdk';
-import type { AgentProvider, AgentRunRequest, AgentRunResult } from './types';
+import { connectionPreset } from '@control-room/shared';
+import type { AgentProvider, AgentRunRequest, AgentRunResult, RunConnection } from './types';
 
 const READ_ONLY_TOOLS = ['Read', 'Glob', 'Grep', 'LS'];
 
+/** Environment for a run on a Staff connection: an Anthropic key, or another Anthropic-compatible API. */
+export function claudeEnv(connection: RunConnection, base: NodeJS.ProcessEnv = process.env) {
+  const baseUrl = connectionPreset(connection.kind).anthropicBaseUrl;
+  if (!baseUrl)
+    throw new Error(`Claude Code can't run on a ${connectionPreset(connection.kind).label} connection`);
+  const env: Record<string, string> = {};
+  for (const [k, v] of Object.entries(base)) if (v !== undefined) env[k] = v;
+  delete env.ANTHROPIC_AUTH_TOKEN;
+  env.ANTHROPIC_BASE_URL = baseUrl;
+  if (connection.kind === 'anthropic') {
+    env.ANTHROPIC_API_KEY = connection.apiKey;
+  } else {
+    // Third-party Anthropic-compatible endpoints (OpenRouter) take the key as a bearer token.
+    env.ANTHROPIC_AUTH_TOKEN = connection.apiKey;
+    env.ANTHROPIC_API_KEY = '';
+  }
+  return env;
+}
+
 /**
  * Claude via the Claude Agent SDK. Auth comes from the Claude Code login on this machine
- * (`claude` → /login with a Claude subscription), or ANTHROPIC_API_KEY if set.
+ * (`claude` → /login with a Claude subscription), ANTHROPIC_API_KEY if set, or a Staff
+ * member's connection (an Anthropic key, or OpenRouter).
  */
 export class ClaudeProvider implements AgentProvider {
   readonly id = 'claude' as const;
@@ -23,6 +44,7 @@ export class ClaudeProvider implements AgentProvider {
       // Load the repo's CLAUDE.md / AGENTS.md conventions, nothing from the host user.
       settingSources: ['project'],
       maxBudgetUsd: req.maxBudgetUsd,
+      ...(req.connection ? { env: claudeEnv(req.connection) } : {}),
       ...(req.access === 'write'
         ? { permissionMode: 'bypassPermissions', allowDangerouslySkipPermissions: true }
         : { permissionMode: 'dontAsk', allowedTools: READ_ONLY_TOOLS }),

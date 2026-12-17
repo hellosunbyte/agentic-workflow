@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
+import { Link } from 'react-router';
 import { TopBar } from '../components/TopBar';
 import { api } from '../lib/api';
 import type { SettingsResponse } from '../lib/github';
@@ -105,7 +106,8 @@ export function SettingsPage() {
           <p className="muted" style={{ margin: 0 }}>
             Agents use your Claude, Codex or Gemini login: sign in once on this machine with{' '}
             <code>claude</code>, <code>codex login</code> or <code>agy</code> (Gemini). Pick the provider per
-            role in each project’s settings.
+            role in each project’s settings. To run agents on API keys (OpenRouter, NVIDIA, OpenAI and more)
+            with their own models and instructions, add them in <Link to="/staff/members">Staff</Link>.
             {data?.providerOverride && (
               <>
                 {' '}

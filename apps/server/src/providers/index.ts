@@ -1,4 +1,5 @@
 import type { ProviderId } from '@control-room/shared';
+import { ApiAgentProvider } from './api';
 import { ClaudeProvider } from './claude';
 import { CodexProvider } from './codex';
 import { GeminiProvider } from './gemini';
@@ -25,7 +26,9 @@ export function createProviders(env: NodeJS.ProcessEnv = process.env): ProviderR
                   inPerMTok: Number(env.GEMINI_USD_PER_MTOK_IN ?? 0) || 0,
                   outPerMTok: Number(env.GEMINI_USD_PER_MTOK_OUT ?? 0) || 0,
                 })
-              : new MockProvider({ delayMs: Number(env.MOCK_DELAY_MS ?? 1500) || 0 });
+              : id === 'api'
+                ? new ApiAgentProvider()
+                : new MockProvider({ delayMs: Number(env.MOCK_DELAY_MS ?? 1500) || 0 });
       cache.set(id, p);
     }
     return p;
@@ -33,4 +36,5 @@ export function createProviders(env: NodeJS.ProcessEnv = process.env): ProviderR
 }
 
 export { MockProvider } from './mock';
-export type { AgentProvider, AgentRunRequest, AgentRunResult } from './types';
+export { ApiAgentProvider } from './api';
+export type { AgentProvider, AgentRunRequest, AgentRunResult, RunConnection } from './types';

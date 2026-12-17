@@ -6,10 +6,15 @@
  * mirrors issue/PR numbers onto tasks.
  */
 
+import type { StaffMember } from './staff';
+
 export type AgentRole = 'planner' | 'developer' | 'qa' | 'reviewer';
 
-/** Model providers using the server machine's login, plus a mock for demos and tests. */
-export type ProviderId = 'claude' | 'codex' | 'gemini' | 'mock';
+/**
+ * Model providers: the coding CLIs using the server machine's login (or a Staff member's key),
+ * `api` for Control Room's built-in agent over an OpenAI-compatible API, and a mock for demos and tests.
+ */
+export type ProviderId = 'claude' | 'codex' | 'gemini' | 'api' | 'mock';
 export type ThinkingEffort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
 export interface ProviderChoice {
@@ -91,6 +96,8 @@ export interface Agent {
   /** Short present-tense description of the current activity. */
   activity: string;
   statusSince: string;
+  /** The Staff member this agent is, or null for an auto-created team member. */
+  staffId: string | null;
 }
 
 /**
@@ -240,6 +247,8 @@ export interface ProjectDetail {
   tasks: Task[];
   decisions: Decision[];
   events: AppEvent[];
+  /** Staff members on this project's team. */
+  staff?: StaffMember[];
 }
 
 export interface Overview {
