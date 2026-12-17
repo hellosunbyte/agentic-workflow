@@ -16,6 +16,9 @@ export class Dispatcher {
   private timer: NodeJS.Timeout | null = null;
   private ticking = false;
   private busy = new Map<string, Promise<void>>();
+  private busyTasks = new Map<string, string>();
+  private suspended = new Set<string>();
+  private dispatching = new Map<string, Promise<void>>();
   private budgetWarned = new Set<string>();
 
   constructor(
@@ -93,7 +96,15 @@ export class Dispatcher {
         }
       }
       for (const t of this.store.listTasks(p.id)) {
-        if (t.status === 'coding') this.store.updateTask(t.id, { status: 'ready' });
+        if ((t.status === 'ready' || t.status === 'coding') && t.issueNumber === null) {
+          this.store.updateTask(t.id, { status: 'draft' });
+          this.store.addEvent({
+            projectId: p.id,
+            taskId: t.id,
+            type: 'task.publish_failed',
+            message: `${t.title} has no issue. Publish the planned task to queue it again.`,
+          });
+        } else if (t.status === 'coding') this.store.updateTask(t.id, { status: 'ready' });
       }
     }
   }
@@ -118,29 +129,66 @@ export class Dispatcher {
     return this.busy.has(agentId);
   }
 
-  private launch(agent: Agent, work: () => Promise<void>) {
+  async cancelTask(taskId: string) {
+    const agentId = this.busyTasks.get(taskId);
+    if (!agentId) return;
+    this.runner.cancel(agentId);
+    await this.busy.get(agentId);
+  }
+
+  async cancelProject(projectId: string) {
+    this.suspended.add(projectId);
+    this.runner.cancelProject(projectId);
+    await this.dispatching.get(projectId);
+    const agents = this.store.listAgents(projectId);
+    await Promise.allSettled(agents.map((a) => this.busy.get(a.id)));
+  }
+
+  releaseProject(projectId: string) {
+    this.suspended.delete(projectId);
+  }
+
+  private launch(agent: Agent, task: Task, work: () => Promise<void>) {
+    this.busyTasks.set(task.id, agent.id);
     const p = work()
       .catch((e) => console.error(`${agent.name}:`, e))
       .finally(() => {
         this.busy.delete(agent.id);
+        this.busyTasks.delete(task.id);
         this.kick();
       });
     this.busy.set(agent.id, p);
   }
 
   async dispatch(project: Project) {
+    if (this.suspended.has(project.id)) return;
+    const pending = this.dispatchProject(project);
+    this.dispatching.set(project.id, pending);
+    try {
+      await pending;
+    } finally {
+      this.dispatching.delete(project.id);
+    }
+  }
+
+  private async dispatchProject(project: Project) {
     if (!project.running || project.status !== 'active') return;
     await this.gate.recheck(project.id);
+    if (this.suspended.has(project.id) || !this.store.getProject(project.id)?.running) return;
 
     const tasks = this.store.listTasks(project.id);
     const agents = this.store.listAgents(project.id);
     const live = tasks.filter((t) => t.status !== 'draft' && t.status !== 'cancelled');
-    if (live.length && live.every((t) => t.status === 'done') && !agents.some((a) => this.busy.has(a.id))) {
+    if (
+      tasks.length &&
+      tasks.every((t) => t.status === 'done' || t.status === 'cancelled') &&
+      !agents.some((a) => this.busy.has(a.id))
+    ) {
       this.store.updateProject(project.id, { status: 'done', running: false });
       this.store.addEvent({
         projectId: project.id,
         type: 'project.done',
-        message: `All ${live.length} tasks are merged`,
+        message: `${live.length} tasks merged; ${tasks.length - live.length} cancelled`,
       });
       return;
     }
@@ -170,6 +218,8 @@ export class Dispatcher {
       .filter(
         (t) =>
           t.status === 'ready' &&
+          t.issueNumber !== null &&
+          !this.busyTasks.has(t.id) &&
           t.dependsOn.every(
             (d) => byId.get(d)?.status === 'done' || byId.get(d)?.status === 'cancelled' || !byId.has(d),
           ),
@@ -188,20 +238,20 @@ export class Dispatcher {
       );
       const dev = freeDevs.splice(i, 1)[0]!;
       slots--;
-      this.launch(dev, () => this.pipeline.develop(dev, task));
+      this.launch(dev, task, () => this.pipeline.develop(dev, task));
     }
 
     // QA and review: one PR at a time each, oldest first.
     const oldest = (status: Task['status']) =>
       tasks
-        .filter((t) => t.status === status && !this.gate.pending.has(t.id))
+        .filter((t) => t.status === status && !t.approvedReview && !this.busyTasks.has(t.id))
         .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))[0];
     const qa = agents.find((a) => a.role === 'qa');
     const qaTask = oldest('qa');
-    if (qa && qaTask && free(qa)) this.launch(qa, () => this.pipeline.test(qa, qaTask));
+    if (qa && qaTask && free(qa)) this.launch(qa, qaTask, () => this.pipeline.test(qa, qaTask));
     const reviewer = agents.find((a) => a.role === 'reviewer');
     const reviewTask = oldest('review');
     if (reviewer && reviewTask && free(reviewer))
-      this.launch(reviewer, () => this.pipeline.review(reviewer, reviewTask));
+      this.launch(reviewer, reviewTask, () => this.pipeline.review(reviewer, reviewTask));
   }
 }

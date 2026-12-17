@@ -128,6 +128,20 @@ export interface Task {
   prNumber: number | null;
   prUrl: string | null;
   reviewRounds: number;
+  /** Automatic merge-conflict rework attempts, counted apart from reviewer rounds. */
+  conflictRounds: number;
+  /** Branch commit last handed to QA; rework is a change only if the branch moved past it. */
+  qaHead: string | null;
+  /** Failed QA/CI attempts since the last explicit retry. */
+  qaFailures: number;
+  approvedReview: {
+    verdict: 'approve' | 'request_changes';
+    summary: string;
+    comments: string[];
+    interfaceChange: boolean;
+    risk: 'low' | 'medium' | 'high';
+  } | null;
+  awaitingCiSince: string | null;
   /** Developer's notes to self across attempts (decision answers, reviewer feedback). */
   notes: string[];
   timeline: TimelineEntry[];

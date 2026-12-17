@@ -11,6 +11,7 @@ export class ClaudeProvider implements AgentProvider {
   readonly id = 'claude' as const;
 
   async run(req: AgentRunRequest): Promise<AgentRunResult> {
+    req.signal?.throwIfAborted();
     const abortController = new AbortController();
     req.signal?.addEventListener('abort', () => abortController.abort(), { once: true });
 

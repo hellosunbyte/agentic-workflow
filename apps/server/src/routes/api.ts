@@ -134,6 +134,21 @@ function notFound(reply: FastifyReply, what: string) {
 
 export async function apiRoutes(app: FastifyInstance, ctx: AppContext) {
   const { store, hooks } = ctx;
+  app.addHook('preHandler', async (req, reply) => {
+    if (req.method === 'GET') return;
+    const id = (req.params as { id?: string }).id;
+    if (!id) return;
+    const url = req.routeOptions.url ?? '';
+    const projectId = url.startsWith('/api/projects/')
+      ? id
+      : url.startsWith('/api/tasks/')
+        ? store.getTask(id)?.projectId
+        : url.startsWith('/api/decisions/')
+          ? store.getDecision(id)?.projectId
+          : undefined;
+    if (projectId && hooks.isProjectDeleting?.(projectId))
+      return reply.code(409).send({ error: 'Project deletion is in progress' });
+  });
 
   const summary = (id: string): ProjectSummary => ({
     ...store.getProject(id)!,
@@ -228,11 +243,22 @@ export async function apiRoutes(app: FastifyInstance, ctx: AppContext) {
 
   app.delete<{ Params: { id: string } }>('/api/projects/:id', async (req, reply) => {
     if (!store.getProject(req.params.id)) return notFound(reply, 'Project');
-    store.deleteProject(req.params.id);
+    if (hooks.deleteProject) await hooks.deleteProject(req.params.id);
+    else store.deleteProject(req.params.id);
     return reply.code(204).send();
   });
 
   /* ---------- plan ---------- */
+
+  app.post<{ Params: { id: string } }>('/api/projects/:id/plan/stop', async (req, reply) => {
+    const project = store.getProject(req.params.id);
+    if (!project) return notFound(reply, 'Project');
+    if (!['planning', 'discussing'].includes(project.status))
+      return reply.code(409).send({ error: 'The planner is not running' });
+    if (!hooks.stopPlanner) return reply.code(501).send({ error: 'Not available' });
+    await hooks.stopPlanner(project.id);
+    return summary(project.id);
+  });
 
   app.get('/api/planner/notifications', async () => store.listPlannerNotifications());
 
@@ -329,14 +355,30 @@ export async function apiRoutes(app: FastifyInstance, ctx: AppContext) {
       return reply.code(409).send({ error: 'Wait for the planner before editing tasks' });
     const body = createTaskBody.parse(req.body);
     const active = project.status === 'active' || project.status === 'done';
-    const task = store.createTask({ projectId: project.id, ...body, status: active ? 'ready' : 'draft' });
+    if (active && !hooks.createIssueForTask) return reply.code(501).send({ error: 'Not available' });
+    const task = store.createTask({ projectId: project.id, ...body, status: 'draft' });
     store.addEvent({
       projectId: project.id,
       taskId: task.id,
       type: 'task.created',
       message: `You added a task: ${task.title}`,
     });
-    if (active && hooks.createIssueForTask) await hooks.createIssueForTask(task.id);
+    if (active && hooks.createIssueForTask) {
+      try {
+        await hooks.createIssueForTask(task.id);
+        store.updateTask(task.id, { status: 'ready' });
+      } catch (error) {
+        store.addEvent({
+          projectId: project.id,
+          taskId: task.id,
+          type: 'task.publish_failed',
+          message: `Could not publish task: ${(error as Error).message}`,
+        });
+        return reply
+          .code(502)
+          .send({ error: 'Task saved as planned. Retry publishing it from the task details.' });
+      }
+    }
     if (project.status === 'done') {
       // A finished project wakes up for new work.
       store.updateProject(project.id, { status: 'active', running: true });
@@ -348,6 +390,20 @@ export async function apiRoutes(app: FastifyInstance, ctx: AppContext) {
   app.get<{ Params: { id: string } }>('/api/tasks/:id', async (req, reply) => {
     const task = store.getTask(req.params.id);
     return task ?? notFound(reply, 'Task');
+  });
+
+  app.post<{ Params: { id: string } }>('/api/tasks/:id/publish', async (req, reply) => {
+    const task = store.getTask(req.params.id);
+    if (!task) return notFound(reply, 'Task');
+    const project = store.getProject(task.projectId)!;
+    if (task.status !== 'draft' || !['active', 'done'].includes(project.status))
+      return reply.code(409).send({ error: 'Only planned tasks in an approved project can be published' });
+    if (!hooks.createIssueForTask) return reply.code(501).send({ error: 'Not available' });
+    await hooks.createIssueForTask(task.id);
+    store.updateTask(task.id, { status: 'ready' });
+    if (project.status === 'done') store.updateProject(project.id, { status: 'active', running: true });
+    hooks.onProjectResumed?.(project.id);
+    return store.getTask(task.id);
   });
 
   // Plan review: edit or drop tasks before they become GitHub issues.
@@ -385,8 +441,8 @@ export async function apiRoutes(app: FastifyInstance, ctx: AppContext) {
   app.post<{ Params: { id: string } }>('/api/tasks/:id/cancel', async (req, reply) => {
     const task = store.getTask(req.params.id);
     if (!task) return notFound(reply, 'Task');
-    if (!['ready', 'waiting'].includes(task.status))
-      return reply.code(409).send({ error: 'Only queued tasks or tasks waiting on you can be cancelled' });
+    if (!['ready', 'waiting', 'coding', 'qa', 'review'].includes(task.status))
+      return reply.code(409).send({ error: 'Only unfinished published tasks can be cancelled' });
     if (!hooks.cancelTask) return reply.code(501).send({ error: 'Not available' });
     await hooks.cancelTask(task.id);
     return store.getTask(task.id);

@@ -9,6 +9,7 @@ import { ensureTeam } from '../src/services/team';
 import type { ReviewOutput } from '../src/agents/output';
 import { git } from '../src/lib/git';
 import { testContext } from './helpers';
+import { answerDecision } from '../src/services/decisions';
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -51,6 +52,82 @@ async function setup(
 }
 
 describe('Pipeline', () => {
+  it('holds repeated QA failures across engine restarts', async () => {
+    const s = await setup({ qa: () => JSON.stringify({ result: 'fail', report: 'Still broken' }) });
+    await s.engine.pipeline.develop(s.dev, s.task);
+    for (let i = 0; i < 3; i++) {
+      const engine = createEngine(s.config, s.store, {
+        github: s.github,
+        providers: () =>
+          new MockProvider({
+            script: { qa: () => JSON.stringify({ result: 'fail', report: 'Still broken' }) },
+          }),
+      });
+      await engine.pipeline.test(s.qa, s.store.getTask(s.task.id)!);
+    }
+    expect(s.store.getTask(s.task.id)).toMatchObject({ status: 'waiting', qaFailures: 3 });
+    expect(s.store.listDecisions({ status: 'open' })[0]!.options.map((o) => o.action)).toEqual([
+      'retry',
+      'close_task',
+      'merge',
+    ]);
+    await answerDecision(
+      s.store,
+      s.engine.hooks,
+      s.store.listDecisions({ status: 'open' })[0]!.id,
+      0,
+      'Retry',
+    );
+    expect(s.store.getTask(s.task.id)).toMatchObject({ status: 'ready', qaFailures: 0 });
+  });
+
+  it('asks instead of looping when rework on an existing PR makes no changes', async () => {
+    const fallback = new MockProvider();
+    let attempts = 0;
+    const s = await setup({
+      developer: async (req) =>
+        ++attempts === 1
+          ? (await fallback.run(req)).text
+          : JSON.stringify({ status: 'done', summary: 'Nothing changed' }),
+    });
+    await s.engine.pipeline.develop(s.dev, s.task);
+    await s.engine.pipeline.develop(s.dev, s.store.getTask(s.task.id)!);
+    expect(s.store.getTask(s.task.id)!.status).toBe('waiting');
+    expect(s.store.listDecisions({ status: 'open' })[0]!.title).toContain('without changing any files');
+  });
+
+  it('sends pushed WIP work to QA when the turn after a decision changes nothing', async () => {
+    const fallback = new MockProvider();
+    let attempts = 0;
+    const s = await setup({
+      developer: async (req) => {
+        if (++attempts === 1) return (await fallback.run(req)).text;
+        if (attempts === 2) {
+          fs.writeFileSync(path.join(req.cwd, 'fix.md'), 'QA fix\n');
+          return JSON.stringify({
+            status: 'needs_decision',
+            question: 'Which way?',
+            context: 'Unclear',
+            options: [
+              { label: 'A', detail: 'a' },
+              { label: 'B', detail: 'b' },
+            ],
+            recommendation: 0,
+          });
+        }
+        return JSON.stringify({ status: 'done', summary: 'Fixes from before are complete' });
+      },
+    });
+    await s.engine.pipeline.develop(s.dev, s.task);
+    s.store.updateTask(s.task.id, { status: 'ready' });
+    await s.engine.pipeline.develop(s.dev, s.store.getTask(s.task.id)!);
+    expect(s.store.getTask(s.task.id)!.status).toBe('waiting');
+    s.store.cancelDecision(s.store.listDecisions({ status: 'open' })[0]!.id);
+    s.store.updateTask(s.task.id, { status: 'ready', resumeStatus: null });
+    await s.engine.pipeline.develop(s.dev, s.store.getTask(s.task.id)!);
+    expect(s.store.getTask(s.task.id)!.status).toBe('qa');
+  });
+
   it('develops, opens a PR, passes QA and review, then hands over to the merge gate', async () => {
     const s = await setup();
     await s.engine.pipeline.develop(s.dev, s.task);

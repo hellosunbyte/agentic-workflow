@@ -161,16 +161,23 @@ export abstract class JsonTrackedGitHub implements GitHubClient {
   /** Squash-merges in a throwaway clone, then hands the commit to publishMerge. */
   async mergePullRequest(repo: string, n: number, title: string) {
     const { s, i } = this.issue(repo, n);
-    if (!i.pr || i.state !== 'open') return { merged: false, message: 'Not an open PR' };
+    if (!i.pr || i.state !== 'open') return { merged: false, message: 'Not an open PR', needsYou: true };
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cr-merge-'));
     try {
       await git(['clone', '--quiet', '--branch', i.pr.base, this.gitDir(repo), tmp]);
       await git(['fetch', '--quiet', 'origin', i.pr.head], tmp);
       await git(['merge', '--squash', 'FETCH_HEAD'], tmp);
-      await git(['commit', '--quiet', '-m', `${title} (#${n})`], tmp);
-      await this.publishMerge(repo, tmp, i.pr.base, n);
+      if (await git(['diff', '--cached', '--name-only'], tmp)) {
+        await git(['commit', '--quiet', '-m', `${title} (#${n})`], tmp);
+        await this.publishMerge(repo, tmp, i.pr.base, n);
+      }
     } catch (e) {
-      return { merged: false, message: (e as Error).message, needsYou: e instanceof MergeBlockedError };
+      const conflicts = await git(['diff', '--name-only', '--diff-filter=U'], tmp).catch(() => '');
+      return {
+        merged: false,
+        message: (e as Error).message,
+        needsYou: !conflicts || e instanceof MergeBlockedError,
+      };
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }

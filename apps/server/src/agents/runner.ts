@@ -11,6 +11,8 @@ export class BudgetExceededError extends Error {}
  */
 export class AgentRunner {
   private active = new Map<string, AbortController>();
+  private operations = new Map<string, { controller: AbortController; done: Promise<void> }>();
+  private allOperations = new Set<{ agentId: string; controller: AbortController; done: Promise<void> }>();
 
   constructor(
     private store: Store,
@@ -29,10 +31,43 @@ export class AgentRunner {
   }
 
   isBusy(agentId: string) {
-    return this.active.has(agentId);
+    return this.active.has(agentId) || this.operations.has(agentId);
+  }
+
+  /** Covers setup, provider work and cleanup so stop/delete can wait for the entire turn. */
+  async operation(agent: Agent, work: (signal: AbortSignal) => Promise<void>): Promise<void> {
+    const existing = this.operations.get(agent.id);
+    if (existing && !existing.controller.signal.aborted) return existing.done;
+    const controller = new AbortController();
+    const done = Promise.resolve().then(() => work(controller.signal));
+    const operation = { agentId: agent.id, controller, done };
+    this.operations.set(agent.id, operation);
+    this.allOperations.add(operation);
+    try {
+      await done;
+    } finally {
+      this.allOperations.delete(operation);
+      if (this.operations.get(agent.id) === operation) this.operations.delete(agent.id);
+    }
+  }
+
+  signal(agentId: string) {
+    return this.operations.get(agentId)?.controller.signal;
+  }
+
+  async wait(agentId: string) {
+    await Promise.allSettled(
+      [...this.allOperations].filter((op) => op.agentId === agentId).map((op) => op.done),
+    );
+  }
+
+  async waitProject(projectId: string) {
+    await Promise.all(this.store.listAgents(projectId).map((a) => this.wait(a.id)));
   }
 
   cancel(agentId: string) {
+    for (const operation of this.allOperations)
+      if (operation.agentId === agentId) operation.controller.abort();
     this.active.get(agentId)?.abort();
   }
 
@@ -41,6 +76,7 @@ export class AgentRunner {
   }
 
   cancelAll() {
+    for (const operation of this.allOperations) operation.controller.abort();
     for (const c of this.active.values()) c.abort();
   }
 
@@ -55,6 +91,7 @@ export class AgentRunner {
       activity: string;
     },
   ): Promise<AgentRunResult> {
+    this.signal(agent.id)?.throwIfAborted();
     const project = this.store.getProject(agent.projectId)!;
     const remaining = this.remainingBudget(project);
     if (remaining <= 0)
@@ -71,6 +108,14 @@ export class AgentRunner {
       model: choice.model ?? '',
     });
     const controller = new AbortController();
+    const parent = this.signal(agent.id);
+    const cancel = () => controller.abort();
+    parent?.addEventListener('abort', cancel, { once: true });
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, this.config.AGENT_RUN_TIMEOUT_MS);
     this.active.set(agent.id, controller);
     this.store.updateAgent(agent.id, {
       status: 'working',
@@ -106,7 +151,7 @@ export class AgentRunner {
         },
       });
       if (controller.signal.aborted) {
-        throw Object.assign(new Error('Agent run cancelled'), {
+        throw Object.assign(new DOMException('Agent run cancelled', 'AbortError'), {
           costUsd: result.costUsd,
           inputTokens: result.inputTokens,
           outputTokens: result.outputTokens,
@@ -123,14 +168,21 @@ export class AgentRunner {
     } catch (e) {
       const cost = Number((e as { costUsd?: number }).costUsd ?? 0) || 0;
       this.store.finishRun(run.id, {
-        status: controller.signal.aborted ? 'cancelled' : 'error',
+        status: controller.signal.aborted && !timedOut ? 'cancelled' : 'error',
         costUsd: cost,
         inputTokens: Number((e as { inputTokens?: number }).inputTokens ?? 0) || 0,
         outputTokens: Number((e as { outputTokens?: number }).outputTokens ?? 0) || 0,
-        summary: (e as Error).message,
+        summary: timedOut
+          ? `Agent run timed out after ${this.config.AGENT_RUN_TIMEOUT_MS}ms`
+          : (e as Error).message,
       });
+      if (timedOut)
+        throw new Error(`Agent run timed out after ${this.config.AGENT_RUN_TIMEOUT_MS}ms`, { cause: e });
+      if (controller.signal.aborted) throw new DOMException('Agent run cancelled', 'AbortError');
       throw e;
     } finally {
+      clearTimeout(timer);
+      parent?.removeEventListener('abort', cancel);
       if (this.active.get(agent.id) === controller) this.active.delete(agent.id);
     }
   }

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FakeGitHub } from '../src/github';
 import { MockProvider } from '../src/providers';
 import { createEngine } from '../src/engine';
@@ -54,6 +54,43 @@ async function setup(
 }
 
 describe('Dispatcher', () => {
+  it('recovers legacy queued tasks without issues as planned tasks that can be published', async () => {
+    const s = await setup();
+    const task = s.store.createTask({ projectId: s.project.id, title: 'Unpublished', status: 'ready' });
+    s.engine.dispatcher.recover();
+    expect(s.store.getTask(task.id)!.status).toBe('draft');
+  });
+
+  it('finishes a project when every task was cancelled', async () => {
+    const s = await setup();
+    for (const t of s.store.listTasks(s.project.id)) s.store.updateTask(t.id, { status: 'cancelled' });
+    await s.engine.dispatcher.tick();
+    expect(s.store.getProject(s.project.id)).toMatchObject({ status: 'done', running: false });
+  });
+
+  it('waits for the previous role to finish cleanup before handing off a task', async () => {
+    const s = await setup({ settings: { maxConcurrency: 1 } });
+    const [task] = s.store.listTasks(s.project.id);
+    let release!: () => void;
+    const cleanup = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const develop = vi.spyOn(s.engine.pipeline, 'develop').mockImplementation(async (_agent, t) => {
+      s.store.updateTask(t.id, { status: 'qa' });
+      await cleanup;
+    });
+    const test = vi.spyOn(s.engine.pipeline, 'test').mockResolvedValue();
+    await s.engine.dispatcher.tick();
+    await s.engine.dispatcher.tick();
+    expect(test).not.toHaveBeenCalled();
+    release();
+    await s.engine.dispatcher.idle();
+    await s.engine.dispatcher.tick();
+    expect(test).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ id: task!.id }));
+    await s.engine.dispatcher.idle();
+    develop.mockRestore();
+  });
+
   it('runs the whole plan to done: code, QA, review, auto-merge', async () => {
     const s = await setup();
     await s.runUntilSettled();
