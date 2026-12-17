@@ -1,7 +1,7 @@
 import type { Task } from '@control-room/shared';
 import type { ReviewOutput } from '../agents/output';
 import type { Store } from '../db/store';
-import type { GitHubClient, Tracker } from '../github';
+import type { GitHubClient, PrFile, Tracker } from '../github';
 import { evaluateMerge } from './merge-rules';
 import { qaRework } from './rework';
 
@@ -34,14 +34,17 @@ export class MergeGate {
   private async handleOnce(task: Task, review: ReviewOutput): Promise<void> {
     const project = this.store.getProject(task.projectId)!;
     if (!task.prNumber) return;
-    const expired =
+    const waitedTooLong =
       task.awaitingCiSince !== null && Date.now() - Date.parse(task.awaitingCiSince) >= this.ciTimeoutMs;
-    const [files, checks] = expired
-      ? [[], { state: 'pending' as const, summary: 'CI wait timed out' }]
-      : await Promise.all([
-          this.github.getPullRequestFiles(project.repo, task.prNumber),
-          this.github.getChecks(project.repo, task.prNumber),
-        ]);
+    // Fetch first: CI may have finished while nobody was polling (e.g. the project was paused).
+    const [files, checks] = await Promise.all([
+      this.github.getPullRequestFiles(project.repo, task.prNumber),
+      this.github.getChecks(project.repo, task.prNumber),
+    ]).catch((e: unknown) => {
+      if (!waitedTooLong) throw e;
+      return [[] as PrFile[], { state: 'pending' as const, summary: 'CI wait timed out' }] as const;
+    });
+    const expired = waitedTooLong && checks.state === 'pending';
     if (this.store.getTask(task.id)?.status !== 'review') return;
     const decision = expired
       ? { action: 'hold' as const, reasons: ['CI did not finish before the wait timeout'] }

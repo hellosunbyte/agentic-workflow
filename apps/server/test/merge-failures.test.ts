@@ -55,6 +55,27 @@ describe('merge failure routing', () => {
     expect(store.listDecisions({ status: 'open' })[0]!.context).toContain('timeout');
   });
 
+  it('merges a long-pending approval whose CI passed while nobody was polling', async () => {
+    const { store, config } = testContext();
+    const project = store.createProject({ name: 'P', brief: 'B', repo: 'me/repo' });
+    const task = store.createTask({ projectId: project.id, title: 'T', status: 'review' });
+    store.updateTask(task.id, { prNumber: 1, awaitingCiSince: new Date(0).toISOString() });
+    const github = new FakeGitHub(config.dataDir);
+    vi.spyOn(github, 'getPullRequestFiles').mockResolvedValue([]);
+    vi.spyOn(github as GitHubClient, 'getChecks').mockResolvedValue({ state: 'success', summary: 'Green' });
+    const merge = vi.spyOn(github, 'mergePullRequest').mockResolvedValue({ merged: true, message: 'ok' });
+    const review = {
+      verdict: 'approve' as const,
+      summary: 'Looks good',
+      comments: [],
+      interfaceChange: false,
+      risk: 'low' as const,
+    };
+    await new MergeGate(store, github, new Tracker(store, github)).handle(store.getTask(task.id)!, review);
+    expect(merge).toHaveBeenCalled();
+    expect(store.getTask(task.id)!.status).toBe('done');
+  });
+
   it.each([
     ['dirty', false, false],
     ['blocked', false, true],
