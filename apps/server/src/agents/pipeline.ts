@@ -140,7 +140,12 @@ export class Pipeline {
         `${task.title} (#${task.issueNumber})\n\n${out.summary}`.trim(),
       );
       signal.throwIfAborted();
-      if (!pushed) {
+      // A pushed WIP commit (from a needs_decision turn) is still new work for QA, so compare
+      // against what QA last saw rather than relying on whether this turn pushed anything.
+      const changed =
+        pushed || (await this.workspace.changedSince(dir, task.qaHead ?? `origin/${project.baseBranch}`));
+      signal.throwIfAborted();
+      if (!changed) {
         this.ask(
           project,
           task,
@@ -186,7 +191,11 @@ export class Pipeline {
           message: `${agent.name} updated PR #${pr.number}`,
         });
       }
-      this.store.updateTask(task.id, { prNumber: pr.number, prUrl: pr.url });
+      this.store.updateTask(task.id, {
+        prNumber: pr.number,
+        prUrl: pr.url,
+        qaHead: await this.workspace.head(dir),
+      });
       signal.throwIfAborted();
       this.store.addTimeline(task.id, 'Coding', `Coded in ${duration(started, new Date().toISOString())}`);
       await this.tracker.setStatus(task.id, 'qa');

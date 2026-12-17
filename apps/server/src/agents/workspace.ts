@@ -121,6 +121,16 @@ export class Workspace {
     return true;
   }
 
+  /** Whether HEAD has commits that `since` does not. An unknown ref counts as changed. */
+  async changedSince(dir: string, since: string): Promise<boolean> {
+    const count = await git(['rev-list', '--count', `${since}..HEAD`], dir).catch(() => '1');
+    return count !== '0';
+  }
+
+  async head(dir: string): Promise<string> {
+    return git(['rev-parse', 'HEAD'], dir);
+  }
+
   /**
    * Brings the base branch into a task branch (fix rounds after other PRs merged).
    * On conflict the merge is left in progress so the developer can resolve the markers;

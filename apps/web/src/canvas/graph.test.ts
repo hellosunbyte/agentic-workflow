@@ -32,6 +32,7 @@ function task(id: string, status: Task['status'], extra: Partial<Task> = {}): Ta
     prUrl: null,
     reviewRounds: 0,
     conflictRounds: 0,
+    qaHead: null,
     qaFailures: 0,
     approvedReview: null,
     awaitingCiSince: null,

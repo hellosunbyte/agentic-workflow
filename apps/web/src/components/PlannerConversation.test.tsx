@@ -70,6 +70,7 @@ function projectDetail(status: ProjectDetail['project']['status'] = 'plan_review
         prUrl: null,
         reviewRounds: 0,
         conflictRounds: 0,
+        qaHead: null,
         qaFailures: 0,
         approvedReview: null,
         awaitingCiSince: null,

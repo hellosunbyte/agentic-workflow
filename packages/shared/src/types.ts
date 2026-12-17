@@ -130,6 +130,8 @@ export interface Task {
   reviewRounds: number;
   /** Automatic merge-conflict rework attempts, counted apart from reviewer rounds. */
   conflictRounds: number;
+  /** Branch commit last handed to QA; rework is a change only if the branch moved past it. */
+  qaHead: string | null;
   /** Failed QA/CI attempts since the last explicit retry. */
   qaFailures: number;
   approvedReview: {

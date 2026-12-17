@@ -96,6 +96,38 @@ describe('Pipeline', () => {
     expect(s.store.listDecisions({ status: 'open' })[0]!.title).toContain('without changing any files');
   });
 
+  it('sends pushed WIP work to QA when the turn after a decision changes nothing', async () => {
+    const fallback = new MockProvider();
+    let attempts = 0;
+    const s = await setup({
+      developer: async (req) => {
+        if (++attempts === 1) return (await fallback.run(req)).text;
+        if (attempts === 2) {
+          fs.writeFileSync(path.join(req.cwd, 'fix.md'), 'QA fix\n');
+          return JSON.stringify({
+            status: 'needs_decision',
+            question: 'Which way?',
+            context: 'Unclear',
+            options: [
+              { label: 'A', detail: 'a' },
+              { label: 'B', detail: 'b' },
+            ],
+            recommendation: 0,
+          });
+        }
+        return JSON.stringify({ status: 'done', summary: 'Fixes from before are complete' });
+      },
+    });
+    await s.engine.pipeline.develop(s.dev, s.task);
+    s.store.updateTask(s.task.id, { status: 'ready' });
+    await s.engine.pipeline.develop(s.dev, s.store.getTask(s.task.id)!);
+    expect(s.store.getTask(s.task.id)!.status).toBe('waiting');
+    s.store.cancelDecision(s.store.listDecisions({ status: 'open' })[0]!.id);
+    s.store.updateTask(s.task.id, { status: 'ready', resumeStatus: null });
+    await s.engine.pipeline.develop(s.dev, s.store.getTask(s.task.id)!);
+    expect(s.store.getTask(s.task.id)!.status).toBe('qa');
+  });
+
   it('develops, opens a PR, passes QA and review, then hands over to the merge gate', async () => {
     const s = await setup();
     await s.engine.pipeline.develop(s.dev, s.task);
