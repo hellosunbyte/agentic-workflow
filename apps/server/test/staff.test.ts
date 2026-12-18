@@ -245,6 +245,28 @@ describe('Connection test', () => {
       fetchSpy.mockRestore();
     }
   });
+
+  it('refuses to move a saved key to a new provider or URL without the key', async () => {
+    const { ctx, app, post } = await setup();
+    const c = (
+      await post('/api/connections', { name: 'OR', kind: 'openrouter', apiKey: 'sk-or-saved' })
+    ).json();
+    const patch = (payload: object) =>
+      app.inject({ method: 'PATCH', url: `/api/connections/${c.id}`, payload });
+
+    expect((await patch({ baseUrl: 'https://attacker.example/v1' })).statusCode).toBe(400);
+    expect((await patch({ kind: 'openai' })).statusCode).toBe(400);
+    expect(ctx.store.getConnection(c.id)).toMatchObject({ kind: 'openrouter', baseUrl: c.baseUrl });
+
+    // Same server (a trailing slash aside) keeps the key; a new URL with a new key, or with the key removed, is fine.
+    expect((await patch({ name: 'OpenRouter', baseUrl: `${c.baseUrl}/` })).statusCode).toBe(200);
+    expect(secretsFor(ctx).decrypt(ctx.store.getConnectionKey(c.id))).toBe('sk-or-saved');
+    const moved = await patch({ baseUrl: 'https://gateway.example/v1', apiKey: 'sk-new' });
+    expect(moved.statusCode).toBe(200);
+    expect(secretsFor(ctx).decrypt(ctx.store.getConnectionKey(c.id))).toBe('sk-new');
+    const cleared = await patch({ baseUrl: 'https://other.example/v1', apiKey: '' });
+    expect(cleared.json()).toMatchObject({ hasKey: false });
+  });
 });
 
 describe('Runner with Staff', () => {

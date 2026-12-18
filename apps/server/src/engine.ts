@@ -47,10 +47,20 @@ export function createEngine(
     return pending;
   };
 
+  /** A planner turn; afterwards an auto planner that Staff replaced meanwhile leaves the team. */
+  const plannerTurn = (projectId: string, turn: () => Promise<void>) =>
+    track(projectId, async () => {
+      try {
+        await turn();
+      } finally {
+        dispatcher.retireReplaced(projectId);
+      }
+    });
+
   const hooks: EngineHooks = {
-    generatePlan: (projectId) => track(projectId, () => planner.generate(projectId)),
-    discussPlan: (projectId) => track(projectId, () => planner.discuss(projectId)),
-    replyToPlan: (projectId) => track(projectId, () => planner.reply(projectId)),
+    generatePlan: (projectId) => plannerTurn(projectId, () => planner.generate(projectId)),
+    discussPlan: (projectId) => plannerTurn(projectId, () => planner.discuss(projectId)),
+    replyToPlan: (projectId) => plannerTurn(projectId, () => planner.reply(projectId)),
     approvePlan: (projectId) =>
       track(projectId, async () => {
         await planner.approve(projectId);
@@ -85,11 +95,10 @@ export function createEngine(
       }
     },
     stopPlanner: async (projectId) => {
-      const agent = store.listAgents(projectId).find((a) => a.role === 'planner');
-      if (agent) {
-        runner.cancel(agent.id);
-        await runner.wait(agent.id);
-      }
+      // There can briefly be two planners (an auto one finishing after Staff took over): stop both.
+      const planners = store.listAgents(projectId).filter((a) => a.role === 'planner');
+      for (const a of planners) runner.cancel(a.id);
+      await Promise.all(planners.map((a) => runner.wait(a.id)));
     },
     cancelTask: (taskId) =>
       track(store.getTask(taskId)!.projectId, async () => {

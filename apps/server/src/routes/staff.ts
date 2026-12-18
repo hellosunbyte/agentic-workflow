@@ -130,6 +130,12 @@ export async function staffRoutes(app: FastifyInstance, ctx: AppContext) {
 
   /* ---------- connections ---------- */
 
+  /** A saved key only ever goes to the server it was saved for; a new provider or URL needs it typed again. */
+  const sameServer = (saved: Connection, kind: string, baseUrl: string) => {
+    const trim = (u: string) => u.trim().replace(/\/+$/, '');
+    return saved.kind === kind && trim(saved.baseUrl) === trim(baseUrl);
+  };
+
   app.get('/api/connections', async () => store.listConnections());
 
   app.post('/api/connections', async (req, reply) => {
@@ -154,6 +160,8 @@ export async function staffRoutes(app: FastifyInstance, ctx: AppContext) {
     const kind = body.kind ?? before.kind;
     const baseUrl = body.baseUrl === '' ? connectionPreset(kind).baseUrl : (body.baseUrl ?? before.baseUrl);
     if (!baseUrl) fail(400, 'Enter the API base URL');
+    if (before.hasKey && body.apiKey === undefined && !sameServer(before, kind, baseUrl))
+      fail(400, 'The provider or URL changed, so enter the API key again (or remove it)');
     if (kind !== before.kind) {
       const misfit = membersUsing(before.id).find((m) => !engineAccepts(m.engine, kind));
       if (misfit)
@@ -189,13 +197,7 @@ export async function staffRoutes(app: FastifyInstance, ctx: AppContext) {
     const saved = body.id ? (store.getConnection(body.id) ?? fail(404, 'Connection not found')) : null;
     const baseUrl = body.baseUrl || connectionPreset(body.kind).baseUrl;
     if (!baseUrl) fail(400, 'Enter the API base URL');
-    // A saved key only ever goes to the server it was saved for; a new URL needs the key typed again.
-    const trim = (u: string) => u.trim().replace(/\/+$/, '');
-    if (
-      saved &&
-      body.apiKey === undefined &&
-      (saved.kind !== body.kind || trim(saved.baseUrl) !== trim(baseUrl))
-    )
+    if (saved && body.apiKey === undefined && !sameServer(saved, body.kind, baseUrl))
       return {
         ok: false,
         error: 'The provider or URL changed, so the saved key is not sent. Enter the API key to test it.',

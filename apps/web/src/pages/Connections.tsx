@@ -164,6 +164,10 @@ function ConnectionDialog({
     setTest(undefined);
   };
 
+  // The server sends a saved key only to the provider and URL it was saved for.
+  const trimUrl = (u: string) => u.trim().replace(/\/+$/, '');
+  const moved =
+    !!connection?.hasKey && (kind !== connection.kind || trimUrl(baseUrl) !== trimUrl(connection.baseUrl));
   const keyField = (): { apiKey?: string } =>
     apiKey ? { apiKey } : clearKey ? { apiKey: '' } : connection ? {} : { apiKey: '' };
 
@@ -262,13 +266,15 @@ function ConnectionDialog({
             autoComplete="off"
             spellCheck={false}
             placeholder={
-              connection?.hasKey
-                ? `••••${connection.keyHint} saved; type to replace`
-                : preset.keyOptional
-                  ? 'Optional for local servers'
-                  : 'Paste your key'
+              moved
+                ? 'Enter the key again for the new provider or URL'
+                : connection?.hasKey
+                  ? `••••${connection.keyHint} saved; type to replace`
+                  : preset.keyOptional
+                    ? 'Optional for local servers'
+                    : 'Paste your key'
             }
-            required={!connection && !preset.keyOptional}
+            required={(!connection && !preset.keyOptional) || (moved && !clearKey)}
           />
         </label>
         {connection?.hasKey && !apiKey && (

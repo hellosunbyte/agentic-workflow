@@ -154,18 +154,19 @@ export class Dispatcher {
       .finally(() => {
         this.busy.delete(agent.id);
         this.busyTasks.delete(task.id);
-        this.retireIfReplaced(agent);
+        if (!agent.staffId) this.retireReplaced(agent.projectId);
         this.kick();
       });
     this.busy.set(agent.id, p);
   }
 
-  /** An auto agent that finished work in a role Staff now fill leaves the team. */
-  private retireIfReplaced(agent: Agent) {
-    if (agent.staffId) return;
-    const project = this.store.getProject(agent.projectId);
+  /** Auto agents in roles Staff now fill leave the team once they are free (after a task or planner turn). */
+  retireReplaced(projectId: string) {
+    const project = this.store.getProject(projectId);
     if (!project) return;
-    if (!this.store.listAgents(project.id).some((a) => a.role === agent.role && a.staffId)) return;
+    const agents = this.store.listAgents(projectId);
+    const staffed = new Set(agents.filter((a) => a.staffId).map((a) => a.role));
+    if (!agents.some((a) => !a.staffId && staffed.has(a.role))) return;
     try {
       ensureTeam(this.store, project, this.isBusy);
     } catch (e) {
@@ -215,7 +216,9 @@ export class Dispatcher {
 
     // Developers
     const devs = agents.filter((a) => a.role === 'developer');
-    let slots = project.settings.maxConcurrency - devs.filter((d) => this.busy.has(d.id)).length;
+    // Count every busy developer, including auto ones finishing after Staff took over the role.
+    const busyDevs = all.filter((a) => a.role === 'developer' && this.busy.has(a.id)).length;
+    let slots = project.settings.maxConcurrency - busyDevs;
     const freeDevs = devs.filter(free);
     const ready = tasks
       .filter(

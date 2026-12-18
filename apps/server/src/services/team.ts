@@ -19,9 +19,15 @@ const ROLES: AgentRole[] = ['planner', 'developer', 'qa', 'reviewer'];
  */
 export type BusyCheck = (agentId: string) => boolean;
 
-/** Only an idle agent with nothing in hand, in the database or in memory, may be removed from a team. */
+/**
+ * Only an agent with nothing in hand, in the database or in memory, may be removed from a team.
+ * A planner waiting for your answer counts as free: the plan conversation belongs to the project,
+ * so whichever planner remains picks up the reply.
+ */
 export const isRemovable = (a: Agent, busy?: BusyCheck) =>
-  a.status === 'idle' && !a.currentTaskId && !busy?.(a.id);
+  (a.status === 'idle' || (a.role === 'planner' && a.status === 'waiting')) &&
+  !a.currentTaskId &&
+  !busy?.(a.id);
 
 /**
  * Makes sure every role has someone. A role with Staff members assigned is staffed by them

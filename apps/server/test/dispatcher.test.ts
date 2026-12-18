@@ -237,3 +237,79 @@ describe('Dispatcher', () => {
     ).toEqual(['Quinn']);
   });
 });
+
+describe('Dispatcher with Staff taking over', () => {
+  const staffMember = (s: ReturnType<typeof testContext>, name: string, role: 'planner' | 'developer') =>
+    s.store.createStaff({
+      name,
+      role,
+      title: '',
+      engine: 'mock',
+      connectionId: null,
+      model: '',
+      instructions: '',
+    });
+
+  it('keeps to the concurrency limit while a replaced auto developer finishes', async () => {
+    const s = await setup({ settings: { maxConcurrency: 1 } });
+    s.store.updateProject(s.project.id, { running: true });
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const started: string[] = [];
+    s.engine.pipeline.develop = async (agent) => {
+      started.push(agent.name);
+      if (!agent.staffId) await gate;
+    };
+    await s.engine.dispatcher.dispatch(s.store.getProject(s.project.id)!);
+    expect(started).toHaveLength(1);
+
+    const ada = staffMember(s, 'Ada', 'developer');
+    setProjectStaff(s.store, s.project, [ada.id], s.engine.dispatcher.isBusy);
+    await s.engine.dispatcher.dispatch(s.store.getProject(s.project.id)!);
+    expect(started).toHaveLength(1);
+
+    release();
+    await s.engine.dispatcher.idle();
+    await s.engine.dispatcher.dispatch(s.store.getProject(s.project.id)!);
+    expect(started).toContain('Ada');
+  });
+
+  it('stops whichever planner is running and retires a replaced auto planner after its turn', async () => {
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cr-disp-'));
+    dirs.push(dataDir);
+    const ctx = testContext({ DATA_DIR: dataDir });
+    let entered!: () => void;
+    const running = new Promise<void>((r) => (entered = r));
+    const mock = new MockProvider({
+      script: {
+        planner: (req) =>
+          new Promise<string>((_, reject) => {
+            entered();
+            req.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+          }),
+      },
+    });
+    const engine = createEngine(ctx.config, ctx.store, {
+      github: new FakeGitHub(dataDir),
+      providers: () => mock,
+    });
+    const project = ctx.store.createProject({ name: 'P', brief: 'Build a thing.', repo: 'me/p' });
+    ensureTeam(ctx.store, project);
+    const auto = ctx.store.listAgents(project.id).find((a) => a.role === 'planner')!;
+
+    const turn = engine.hooks.generatePlan!(project.id).catch(() => undefined);
+    await running;
+    const sage = staffMember(ctx, 'Sage', 'planner');
+    setProjectStaff(ctx.store, project, [sage.id], engine.hooks.isAgentBusy);
+    expect(ctx.store.getAgent(auto.id)).toBeTruthy();
+
+    await engine.hooks.stopPlanner!(project.id);
+    await turn;
+    expect(
+      ctx.store
+        .listAgents(project.id)
+        .filter((a) => a.role === 'planner')
+        .map((a) => a.name),
+    ).toEqual(['Sage']);
+  });
+});
