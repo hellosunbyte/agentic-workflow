@@ -25,7 +25,7 @@ function scripted(replies: object[]) {
     if (!message) return new Response('{"error":{"message":"script ended"}}', { status: 400 });
     return Response.json({
       choices: [{ message }],
-      usage: { prompt_tokens: 100, completion_tokens: 10, cost: 0.001 },
+      usage: { prompt_tokens: 100, completion_tokens: 10 },
     });
   }) as unknown as typeof fetch;
   return { fetchImpl, bodies, headers };
@@ -67,9 +67,8 @@ describe('built-in API agent', () => {
       text: '{"summary":"done"}',
       inputTokens: 300,
       outputTokens: 30,
-      costEstimated: false,
     });
-    expect(result.costUsd).toBeCloseTo(0.003);
+    expect(result).not.toHaveProperty('costUsd');
     expect(fs.readFileSync(path.join(cwd, 'hello.txt'), 'utf8')).toBe('hello\nthere\n');
     expect(fs.readFileSync(path.join(cwd, 'src/new.ts'), 'utf8')).toContain('export const x');
 
@@ -77,7 +76,6 @@ describe('built-in API agent', () => {
     expect(first).toMatchObject({
       model: 'vendor/model',
       reasoning: { effort: 'high' },
-      usage: { include: true },
     });
     expect((first.messages as { content: string }[])[0]!.content).toContain('ROLE PROMPT');
     expect((first.tools as { function: { name: string } }[]).map((t) => t.function.name)).toContain(
@@ -115,7 +113,7 @@ describe('built-in API agent', () => {
     expect(toolMsg!.content).toMatch(/not available/);
   });
 
-  it('reports a failing API with its cost so far', async () => {
+  it('reports a failing API with its token usage so far', async () => {
     const api = scripted([{ content: '', tool_calls: [call('1', 'list_files', {})] }]);
     await expect(
       new ApiAgentProvider({ fetchImpl: api.fetchImpl }).run({
@@ -127,7 +125,11 @@ describe('built-in API agent', () => {
         access: 'read-only',
         connection,
       }),
-    ).rejects.toMatchObject({ message: expect.stringContaining('script ended'), costUsd: 0.001 });
+    ).rejects.toMatchObject({
+      message: expect.stringContaining('script ended'),
+      inputTokens: 100,
+      outputTokens: 10,
+    });
   });
 
   it('needs a connection and a model', async () => {

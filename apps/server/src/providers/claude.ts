@@ -44,7 +44,6 @@ export class ClaudeProvider implements AgentProvider {
       systemPrompt: { type: 'preset', preset: 'claude_code', append: req.systemPrompt },
       // Load the repo's CLAUDE.md / AGENTS.md conventions, nothing from the host user.
       settingSources: ['project'],
-      maxBudgetUsd: req.maxBudgetUsd,
       ...(req.connection ? { env: claudeEnv(req.connection) } : {}),
       ...(req.access === 'write'
         ? { permissionMode: 'bypassPermissions', allowDangerouslySkipPermissions: true }
@@ -62,19 +61,14 @@ export class ClaudeProvider implements AgentProvider {
         const inputTokens = usage.reduce((s, u) => s + (u.inputTokens ?? 0), 0);
         const outputTokens = usage.reduce((s, u) => s + (u.outputTokens ?? 0), 0);
         if (msg.subtype !== 'success') {
-          const err = new Error(
-            `Claude run ended: ${msg.subtype}${msg.errors?.length ? ` (${msg.errors.join('; ')})` : ''}`,
+          throw Object.assign(
+            new Error(
+              `Claude run ended: ${msg.subtype}${msg.errors?.length ? ` (${msg.errors.join('; ')})` : ''}`,
+            ),
+            { inputTokens, outputTokens },
           );
-          Object.assign(err, { costUsd: msg.total_cost_usd });
-          throw err;
         }
-        return {
-          text: msg.result,
-          costUsd: msg.total_cost_usd,
-          inputTokens,
-          outputTokens,
-          costEstimated: false,
-        };
+        return { text: msg.result, inputTokens, outputTokens };
       }
     }
     throw new Error('Claude run ended without a result');

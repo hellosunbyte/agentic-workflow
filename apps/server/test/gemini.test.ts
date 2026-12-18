@@ -87,7 +87,7 @@ describe('Gemini provider', () => {
   });
   it('runs agy with one literal stdin message and model, accounting for usage without counting thinking twice', async () => {
     const onProgress = vi.fn();
-    const result = await new GeminiProvider({ inPerMTok: 2, outPerMTok: 10 }).run({
+    const result = await new GeminiProvider().run({
       ...request,
       model: 'gemini-custom-model',
       onProgress,
@@ -111,8 +111,7 @@ describe('Gemini provider', () => {
       agentMode: 'accept-edits',
       artifactReviewPolicy: 'always-proceed',
     });
-    expect(result).toMatchObject({ inputTokens: 1500, outputTokens: 350, costEstimated: true });
-    expect(result.costUsd).toBeCloseTo(0.0065);
+    expect(result).toMatchObject({ inputTokens: 1500, outputTokens: 350 });
     expect(onProgress).toHaveBeenCalledWith(result.text.slice(0, 200));
   });
 
@@ -147,7 +146,6 @@ describe('Gemini provider', () => {
     });
     expect(invocation.settings.permissions.allow).toContain(`read_file(${dir})`);
     expect(invocation.settings.permissions.allow).not.toContain('read_file(*)');
-    expect(result.costUsd).toBe(0);
   });
 
   it('supports output without usage statistics', async () => {
@@ -156,8 +154,6 @@ describe('Gemini provider', () => {
       text: 'Done',
       inputTokens: 0,
       outputTokens: 0,
-      costUsd: 0,
-      costEstimated: true,
     });
   });
 

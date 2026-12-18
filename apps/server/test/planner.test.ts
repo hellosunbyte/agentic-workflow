@@ -53,7 +53,7 @@ describe('Planner', () => {
       'Foundations',
       'Complete the brief',
     ]);
-    expect(store.listRuns(project.id)[0]).toMatchObject({ role: 'planner', status: 'ok', costUsd: 0.05 });
+    expect(store.listRuns(project.id)[0]).toMatchObject({ role: 'planner', status: 'ok' });
 
     await engine.planner.approve(project.id);
     expect(store.getProject(project.id)).toMatchObject({ status: 'active', running: true });

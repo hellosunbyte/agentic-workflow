@@ -60,7 +60,6 @@ beforeEach(() => {
       tasksTotal: 1,
       tasksDone: 0,
       shippedThisWeek: 0,
-      spendThisWeekUsd: 0,
       currentMilestone: null,
     },
     agents: [],

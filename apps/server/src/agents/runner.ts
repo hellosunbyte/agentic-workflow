@@ -1,10 +1,8 @@
-import { startOfWeek, type Agent, type ProviderChoice, type Project } from '@control-room/shared';
+import type { Agent, ProviderChoice, Project } from '@control-room/shared';
 import type { Config } from '../config';
 import type { Store } from '../db/store';
 import { Secrets } from '../lib/secrets';
 import type { AgentRunRequest, AgentRunResult, ProviderRegistry } from '../providers';
-
-export class BudgetExceededError extends Error {}
 
 /** How one agent's turn runs: provider and model, plus a Staff member's account and instructions. */
 export interface RunSetup {
@@ -29,7 +27,7 @@ ${text}`;
 }
 
 /**
- * Runs one agent turn through its provider: records the run and its cost, keeps the
+ * Runs one agent turn through its provider: records the run and its tokens, keeps the
  * agent's activity line fresh, and makes runs cancellable (pause, shutdown).
  */
 export class AgentRunner {
@@ -80,11 +78,6 @@ export class AgentRunner {
       throw new Error(`${member.name} has no connection; pick one in Staff`);
     }
     return { choice, connection, instructions: member.instructions };
-  }
-
-  remainingBudget(project: Project): number {
-    const spent = this.store.spendSince(startOfWeek().toISOString(), project.id);
-    return Math.max(0, project.settings.weeklyBudgetUsd - spent);
   }
 
   isBusy(agentId: string) {
@@ -150,9 +143,6 @@ export class AgentRunner {
   ): Promise<AgentRunResult> {
     this.signal(agent.id)?.throwIfAborted();
     const project = this.store.getProject(agent.projectId)!;
-    const remaining = this.remainingBudget(project);
-    if (remaining <= 0)
-      throw new BudgetExceededError(`Weekly budget of $${project.settings.weeklyBudgetUsd} reached`);
 
     const setup = this.setupFor(project, agent);
     const { choice } = setup;
@@ -193,7 +183,6 @@ export class AgentRunner {
         access: input.access,
         ...(setup.connection ? { connection: setup.connection } : {}),
         signal: controller.signal,
-        maxBudgetUsd: remaining,
         onProgress: (line) => {
           if (controller.signal.aborted || this.active.get(agent.id) !== controller) return;
           // Keep the canvas fresh without flooding the event log.
@@ -211,24 +200,20 @@ export class AgentRunner {
       });
       if (controller.signal.aborted) {
         throw Object.assign(new DOMException('Agent run cancelled', 'AbortError'), {
-          costUsd: result.costUsd,
           inputTokens: result.inputTokens,
           outputTokens: result.outputTokens,
         });
       }
       this.store.finishRun(run.id, {
         status: 'ok',
-        costUsd: result.costUsd,
         inputTokens: result.inputTokens,
         outputTokens: result.outputTokens,
         summary: result.text,
       });
       return result;
     } catch (e) {
-      const cost = Number((e as { costUsd?: number }).costUsd ?? 0) || 0;
       this.store.finishRun(run.id, {
         status: controller.signal.aborted && !timedOut ? 'cancelled' : 'error',
-        costUsd: cost,
         inputTokens: Number((e as { inputTokens?: number }).inputTokens ?? 0) || 0,
         outputTokens: Number((e as { outputTokens?: number }).outputTokens ?? 0) || 0,
         summary: timedOut

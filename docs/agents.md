@@ -90,18 +90,20 @@ Agents talk to models through one interface, `AgentProvider` (`apps/server/src/p
 ```ts
 interface AgentProvider {
   id: ProviderId;
-  run(req: AgentRunRequest): Promise<AgentRunResult>; // text + cost + tokens
+  run(req: AgentRunRequest): Promise<AgentRunResult>; // text + tokens
 }
 ```
 
 v1 ships four implementations. You pick one per project and per role in project settings.
 
-| Provider | SDK                              | Auth (v1)                                                             | Cost reporting                                                  |
-| -------- | -------------------------------- | --------------------------------------------------------------------- | --------------------------------------------------------------- |
-| `claude` | `@anthropic-ai/claude-agent-sdk` | The Claude Code login on the server machine (`claude`, then `/login`) | Reported per run by the SDK (an estimate on subscription plans) |
-| `codex`  | `@openai/codex-sdk`              | The Codex CLI login on the server machine (`codex login`)             | Tokens only; set `CODEX_USD_PER_MTOK_IN/OUT` to estimate        |
-| `gemini` | Antigravity CLI (`agy` 1.5.7+)   | Antigravity sign-in on the server machine (`agy`)                     | Tokens only; set `GEMINI_USD_PER_MTOK_IN/OUT` to estimate       |
-| `mock`   | none                             | none                                                                  | Fixed $0.05 per run                                             |
+| Provider | SDK                              | Auth (v1)                                                             |
+| -------- | -------------------------------- | --------------------------------------------------------------------- |
+| `claude` | `@anthropic-ai/claude-agent-sdk` | The Claude Code login on the server machine (`claude`, then `/login`) |
+| `codex`  | `@openai/codex-sdk`              | The Codex CLI login on the server machine (`codex login`)             |
+| `gemini` | Antigravity CLI (`agy` 1.5.7+)   | Antigravity sign-in on the server machine (`agy`)                     |
+| `mock`   | none                             | none                                                                  |
+
+Each run records its input and output tokens.
 
 Sign in once on the machine that runs the server, either in a terminal there or in the app: open
 **Terminal** in the rail (or press <kbd>Ctrl</kbd>+<kbd>&#96;</kbd>) and press **Sign in to Claude** (runs
@@ -130,17 +132,14 @@ same host access as the server user. Role instructions and the task are sent as 
 on stdin, with `stream-json` input and output. Large briefs and diffs therefore avoid command-line
 argument limits. Antigravity handles repository rules using its own configuration.
 
-Gemini cost is an estimate (zero unless pricing is configured). Antigravity's output token count
-already includes thinking tokens, so they are not added again. Like Codex, it does not enforce a
-per-run USD limit; the dispatcher uses the reported
-estimate for the weekly budget. Subscription quotas and model availability still depend on the
-account signed in on the server.
+Antigravity's output token count already includes thinking tokens, so they are not added again.
+Subscription quotas and model availability still depend on the account signed in on the server.
 
 ## Model selection
 
-In **New project**, open **Rules and budget**, pick **Agents run on**, then select a **Model**.
+In **New project**, open **Rules**, pick **Agents run on**, then select a **Model**.
 The chosen provider and model apply to the planner, developers, QA and reviewer. After creating
-the project, open **Project settings → Team and budget** to choose a provider and model independently
+the project, open **Project settings → Team** to choose a provider and model independently
 for each role.
 
 Claude, Codex and Gemini each have a model dropdown with provider-specific presets. **Provider

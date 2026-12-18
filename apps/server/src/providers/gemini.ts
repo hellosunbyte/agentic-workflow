@@ -23,8 +23,6 @@ const outputSchema = z.object({
 export class GeminiProvider implements AgentProvider {
   readonly id = 'gemini' as const;
 
-  constructor(private pricing: { inPerMTok: number; outPerMTok: number } = { inPerMTok: 0, outPerMTok: 0 }) {}
-
   async run(req: AgentRunRequest): Promise<AgentRunResult> {
     req.signal?.throwIfAborted();
     const cwd = path.resolve(req.cwd);
@@ -143,9 +141,7 @@ export class GeminiProvider implements AgentProvider {
     const inputTokens = output.usage?.input_tokens ?? 0;
     // agy includes thinking tokens in output_tokens; do not count them twice.
     const outputTokens = output.usage?.output_tokens ?? 0;
-    const pricing = this.pricing;
-    const costUsd = (inputTokens / 1e6) * pricing.inPerMTok + (outputTokens / 1e6) * pricing.outPerMTok;
     req.onProgress?.(output.response.trim().split('\n')[0]!.slice(0, 200));
-    return { text: output.response, costUsd, inputTokens, outputTokens, costEstimated: true };
+    return { text: output.response, inputTokens, outputTokens };
   }
 }

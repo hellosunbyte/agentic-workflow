@@ -145,18 +145,6 @@ describe('Dispatcher', () => {
     expect(d!.context).toContain('date-fns');
   });
 
-  it('stops starting work when the weekly budget is spent', async () => {
-    const s = await setup({ settings: { weeklyBudgetUsd: 0.06 } }); // planner run already cost 0.05
-    await s.engine.dispatcher.tick();
-    await s.engine.dispatcher.idle();
-    await s.engine.dispatcher.tick();
-    await s.engine.dispatcher.idle();
-    await s.engine.dispatcher.tick();
-    expect(s.store.listEvents(s.project.id).some((e) => e.type === 'budget.reached')).toBe(true);
-    expect(s.store.listRuns(s.project.id).length).toBeLessThanOrEqual(4);
-    expect(s.store.listTasks(s.project.id).some((t) => t.status === 'done')).toBe(false);
-  });
-
   it('does nothing while paused', async () => {
     const s = await setup();
     s.store.updateProject(s.project.id, { running: false });

@@ -55,7 +55,6 @@ beforeEach(() => {
       tasksTotal: 0,
       tasksDone: 0,
       shippedThisWeek: 0,
-      spendThisWeekUsd: 0,
       currentMilestone: null,
     },
   };
@@ -238,10 +237,7 @@ describe('New project discussion', () => {
     Object.defineProperty(document, 'text', { value: async () => 'Plan from my notes' });
     fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [document] } });
     await screen.findByText('notes.md');
-    fireEvent.click(screen.getByText(/^Rules and budget/));
-    fireEvent.change(screen.getByRole('textbox', { name: 'Weekly budget (USD)' }), {
-      target: { value: '250' },
-    });
+    fireEvent.click(screen.getByText(/^Rules/));
     fireEvent.change(screen.getByRole('combobox', { name: 'Agents run on' }), { target: { value: 'codex' } });
     fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
     await screen.findByRole('region', { name: 'Chat with Atlas' });
@@ -250,7 +246,6 @@ describe('New project discussion', () => {
       body: expect.objectContaining({
         brief: 'Build a garden planner.\n\n## Attached: notes.md\n\nPlan from my notes',
         settings: expect.objectContaining({
-          weeklyBudgetUsd: 250,
           providers: expect.objectContaining({ planner: { provider: 'codex', model: '' } }),
         }),
       }),

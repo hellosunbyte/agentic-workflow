@@ -27,7 +27,6 @@ export function defaultSettings(): ProjectSettings {
   return {
     maxConcurrency: 3,
     developerCount: 3,
-    weeklyBudgetUsd: 120,
     testCommand: '',
     setupCommand: '',
     mergeRules: { ...DEFAULT_MERGE_RULES, buildConfigPatterns: [...DEFAULT_BUILD_CONFIG_PATTERNS] },

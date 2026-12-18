@@ -163,7 +163,6 @@ const toRun = (r: Row): Run => ({
   provider: r.provider as Run['provider'],
   model: r.model as string,
   status: r.status as Run['status'],
-  costUsd: r.cost_usd as number,
   inputTokens: r.input_tokens as number,
   outputTokens: r.output_tokens as number,
   summary: r.summary as string,
@@ -691,7 +690,7 @@ export class Store {
       .run(id);
   }
 
-  /* ---------------- runs & costs ---------------- */
+  /* ---------------- runs ---------------- */
 
   startRun(input: Pick<Run, 'projectId' | 'agentId' | 'taskId' | 'role' | 'provider' | 'model'>): Run {
     const id = newId('run');
@@ -713,17 +712,11 @@ export class Store {
     return this.getRun(id)!;
   }
 
-  finishRun(
-    id: string,
-    result: Pick<Run, 'status' | 'costUsd' | 'inputTokens' | 'outputTokens' | 'summary'>,
-  ): Run {
+  finishRun(id: string, result: Pick<Run, 'status' | 'inputTokens' | 'outputTokens' | 'summary'>): Run {
     this.db
-      .prepare(
-        `UPDATE runs SET status=?, cost_usd=?, input_tokens=?, output_tokens=?, summary=?, ended_at=? WHERE id=?`,
-      )
+      .prepare(`UPDATE runs SET status=?, input_tokens=?, output_tokens=?, summary=?, ended_at=? WHERE id=?`)
       .run(
         result.status,
-        result.costUsd,
         result.inputTokens,
         result.outputTokens,
         result.summary.slice(0, 4000),
@@ -751,21 +744,6 @@ export class Store {
     return this.db
       .prepare(`UPDATE runs SET status='cancelled', ended_at=? WHERE status='running'`)
       .run(nowIso()).changes;
-  }
-
-  spendSince(sinceIso: string, projectId?: string): number {
-    const r = (
-      projectId
-        ? this.db
-            .prepare(
-              'SELECT COALESCE(SUM(cost_usd), 0) AS s FROM runs WHERE project_id = ? AND started_at >= ?',
-            )
-            .get(projectId, sinceIso)
-        : this.db
-            .prepare('SELECT COALESCE(SUM(cost_usd), 0) AS s FROM runs WHERE started_at >= ?')
-            .get(sinceIso)
-    ) as { s: number };
-    return Math.round(r.s * 100) / 100;
   }
 
   /* ---------------- events ---------------- */
@@ -1034,7 +1012,6 @@ export class Store {
       tasksTotal: tasks.length,
       tasksDone: tasks.filter((t) => t.status === 'done').length,
       shippedThisWeek,
-      spendThisWeekUsd: this.spendSince(week, projectId),
       currentMilestone,
     };
   }

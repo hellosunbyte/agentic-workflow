@@ -61,7 +61,6 @@ export function NewProjectPage() {
   const [autoMerge, setAutoMerge] = useState(true);
   const [askDeps, setAskDeps] = useState(true);
   const [askEvery, setAskEvery] = useState(false);
-  const [budget, setBudget] = useState('120');
   const [provider, setProvider] = useState<ProviderId>('claude');
   const [model, setModel] = useState('');
   const [effort, setEffort] = useState<ThinkingEffort>();
@@ -114,7 +113,6 @@ export function NewProjectPage() {
       ...docs.map((d) => `\n\n## Attached: ${d.name}\n\n${d.text.trim()}`),
     ].join('');
     const settings: ProjectSettingsPatch = {
-      weeklyBudgetUsd: Math.max(0, Number(budget) || 0),
       mergeRules: {
         autoMerge,
         askBeforeEveryMerge: askEvery,
@@ -295,9 +293,8 @@ export function NewProjectPage() {
 
               <details className="rules">
                 <summary>
-                  Rules and budget ·{' '}
-                  {autoMerge && !askEvery ? 'auto-merge low-risk work' : 'you merge every PR'}
-                  {askDeps ? ', ask me before new dependencies' : ''}, ${budget || 0} / week
+                  Rules · {autoMerge && !askEvery ? 'auto-merge low-risk work' : 'you merge every PR'}
+                  {askDeps ? ', ask me before new dependencies' : ''}
                 </summary>
                 <div className="rules-body">
                   <label className="check">
@@ -321,15 +318,6 @@ export function NewProjectPage() {
                     Ask me before every merge
                   </label>
                   <div className="rules-grid">
-                    <label className="field">
-                      Weekly budget (USD)
-                      <input
-                        className="input"
-                        inputMode="decimal"
-                        value={budget}
-                        onChange={(e) => setBudget(e.target.value.replace(/[^0-9.]/g, ''))}
-                      />
-                    </label>
                     <div className="provider-choice">
                       <label className="field">
                         Agents run on

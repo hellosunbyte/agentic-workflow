@@ -1,4 +1,4 @@
-import { startOfWeek, type Agent, type Project, type Task } from '@control-room/shared';
+import type { Agent, Project, Task } from '@control-room/shared';
 import type { Pipeline } from '../agents/pipeline';
 import type { AgentRunner } from '../agents/runner';
 import type { Store } from '../db/store';
@@ -9,7 +9,6 @@ import type { MergeGate } from './merge-gate';
  * The server loop. Every few seconds, for each running project it:
  *  - hands unblocked `ready` tasks to free developers (up to max concurrency),
  *  - gives the oldest PR in QA to the QA agent and the oldest in review to the reviewer,
- *  - stops starting work once the weekly budget is spent,
  *  - marks the project done when every task is done.
  * Pausing a project lets running turns finish and starts nothing new.
  */
@@ -21,7 +20,6 @@ export class Dispatcher {
   private busyTasks = new Map<string, string>();
   private suspended = new Set<string>();
   private dispatching = new Map<string, Promise<void>>();
-  private budgetWarned = new Set<string>();
 
   constructor(
     private store: Store,
@@ -208,19 +206,6 @@ export class Dispatcher {
         type: 'project.done',
         message: `${live.length} tasks merged; ${tasks.length - live.length} cancelled`,
       });
-      return;
-    }
-
-    if (this.runner.remainingBudget(project) <= 0) {
-      const key = `${project.id}:${startOfWeek().toISOString()}`;
-      if (!this.budgetWarned.has(key)) {
-        this.budgetWarned.add(key);
-        this.store.addEvent({
-          projectId: project.id,
-          type: 'budget.reached',
-          message: `Weekly budget of $${project.settings.weeklyBudgetUsd} reached; no new work starts until next week or you raise it`,
-        });
-      }
       return;
     }
 

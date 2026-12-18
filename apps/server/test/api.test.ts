@@ -57,10 +57,11 @@ describe('API', () => {
     const patched = await app.inject({
       method: 'PATCH',
       url: `/api/projects/${id}`,
-      payload: { running: true, settings: { weeklyBudgetUsd: 50 } },
+      payload: { running: true, settings: { testCommand: 'npm test' } },
     });
     expect(patched.json().running).toBe(true);
-    expect(patched.json().settings.weeklyBudgetUsd).toBe(50);
+    expect(patched.json().settings.testCommand).toBe('npm test');
+    expect(patched.json().settings).not.toHaveProperty('weeklyBudgetUsd');
 
     expect((await app.inject({ method: 'DELETE', url: `/api/projects/${id}` })).statusCode).toBe(204);
     expect((await app.inject(`/api/projects/${id}`)).statusCode).toBe(404);

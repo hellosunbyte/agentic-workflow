@@ -4,7 +4,7 @@ import { PlusIcon } from '../components/icons';
 import { Switch } from '../components/Switch';
 import { TopBar } from '../components/TopBar';
 import { api } from '../lib/api';
-import { money, plural } from '../lib/format';
+import { plural } from '../lib/format';
 import { useResource } from '../lib/live';
 
 const STATUS: Record<ProjectStatus, { text: string; tone: string }> = {
@@ -65,9 +65,6 @@ export function ProjectsPage() {
               const s = STATUS[p.status];
               const st = p.stats;
               const pct = st.tasksTotal ? Math.round((st.tasksDone / st.tasksTotal) * 100) : 0;
-              const budgetPct = p.settings.weeklyBudgetUsd
-                ? Math.min(100, Math.round((st.spendThisWeekUsd / p.settings.weeklyBudgetUsd) * 100))
-                : 0;
               return (
                 <li key={p.id} className="card project-card">
                   <div className="project-card-head">
@@ -124,13 +121,6 @@ export function ProjectsPage() {
                     <div>
                       <dt>Agents working</dt>
                       <dd>{st.agentsWorking}</dd>
-                    </div>
-                    <div>
-                      <dt>This week</dt>
-                      <dd>
-                        {money(st.spendThisWeekUsd)} of {money(p.settings.weeklyBudgetUsd)}
-                        <span className="faint"> ({budgetPct}%)</span>
-                      </dd>
                     </div>
                     {st.currentMilestone && (
                       <div>

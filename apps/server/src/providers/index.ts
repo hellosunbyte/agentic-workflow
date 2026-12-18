@@ -17,15 +17,9 @@ export function createProviders(env: NodeJS.ProcessEnv = process.env): ProviderR
         id === 'claude'
           ? new ClaudeProvider()
           : id === 'codex'
-            ? new CodexProvider({
-                inPerMTok: Number(env.CODEX_USD_PER_MTOK_IN ?? 0) || 0,
-                outPerMTok: Number(env.CODEX_USD_PER_MTOK_OUT ?? 0) || 0,
-              })
+            ? new CodexProvider()
             : id === 'gemini'
-              ? new GeminiProvider({
-                  inPerMTok: Number(env.GEMINI_USD_PER_MTOK_IN ?? 0) || 0,
-                  outPerMTok: Number(env.GEMINI_USD_PER_MTOK_OUT ?? 0) || 0,
-                })
+              ? new GeminiProvider()
               : id === 'api'
                 ? new ApiAgentProvider()
                 : new MockProvider({ delayMs: Number(env.MOCK_DELAY_MS ?? 1500) || 0 });

@@ -6,7 +6,6 @@ import {
   TASK_LIMITS,
   normalizeModelChoice,
   supportsModelEffort,
-  startOfWeek,
   type ProjectDetail,
   type ProjectSummary,
   type Overview,
@@ -33,7 +32,6 @@ const settingsPatch = z
   .object({
     maxConcurrency: z.number().int().min(1).max(20),
     developerCount: z.number().int().min(1).max(20),
-    weeklyBudgetUsd: z.number().min(0).max(100000),
     testCommand: z.string().max(500),
     setupCommand: z.string().max(500),
     mergeRules: z
@@ -165,10 +163,6 @@ export async function apiRoutes(app: FastifyInstance, ctx: AppContext) {
     return {
       decisionsOpen: stats.reduce((s, x) => s + x.decisionsOpen, 0),
       agentsWorking: stats.reduce((s, x) => s + x.agentsWorking, 0),
-      spendThisWeekUsd: store.spendSince(startOfWeek().toISOString()),
-      budgetThisWeekUsd: projects
-        .filter((p) => p.running)
-        .reduce((s, p) => s + p.settings.weeklyBudgetUsd, 0),
     };
   });
 

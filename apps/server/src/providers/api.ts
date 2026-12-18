@@ -60,12 +60,8 @@ export class ApiAgentProvider implements AgentProvider {
     const tools = toolsFor(req.access);
     let inputTokens = 0;
     let outputTokens = 0;
-    let reportedCost = 0;
-    let costReported = false;
-    // Only a cost the provider reports (OpenRouter) is counted; others record tokens and $0.
-    const cost = () => reportedCost;
     const fail = (message: string, cause?: unknown) =>
-      Object.assign(new Error(message, { cause }), { costUsd: cost(), inputTokens, outputTokens });
+      Object.assign(new Error(message, { cause }), { inputTokens, outputTokens });
 
     for (let turn = 0; turn < maxTurns; turn++) {
       const body: Record<string, unknown> = { model: req.model, messages, tools };
@@ -73,7 +69,6 @@ export class ApiAgentProvider implements AgentProvider {
         body.reasoning_effort = effortFor(req.effort);
       if (req.effort && preset.effortParam === 'reasoning')
         body.reasoning = { effort: effortFor(req.effort) };
-      if (c.kind === 'openrouter') body.usage = { include: true };
 
       let res;
       try {
@@ -83,10 +78,6 @@ export class ApiAgentProvider implements AgentProvider {
       }
       inputTokens += res.usage?.prompt_tokens ?? 0;
       outputTokens += res.usage?.completion_tokens ?? 0;
-      if (typeof res.usage?.cost === 'number') {
-        reportedCost += res.usage.cost;
-        costReported = true;
-      }
 
       const msg = res.choices?.[0]?.message;
       if (!msg) throw fail('The model returned no message');
@@ -101,7 +92,7 @@ export class ApiAgentProvider implements AgentProvider {
 
       if (!calls.length) {
         if (!text.trim()) throw fail('The model ended its turn without an answer');
-        return { text, costUsd: cost(), inputTokens, outputTokens, costEstimated: !costReported };
+        return { text, inputTokens, outputTokens };
       }
 
       for (const call of calls) {
@@ -117,8 +108,6 @@ export class ApiAgentProvider implements AgentProvider {
         messages.push({ role: 'tool', tool_call_id: call.id, content: result });
       }
 
-      if (req.maxBudgetUsd !== undefined && cost() > req.maxBudgetUsd)
-        throw fail(`Stopped: this run's cost passed the remaining budget of $${req.maxBudgetUsd.toFixed(2)}`);
       compact(messages);
     }
     throw fail(`Stopped after ${maxTurns} model turns without a final answer`);

@@ -165,4 +165,8 @@ export const migrations: string[] = [
   ALTER TABLE agents ADD COLUMN staff_id TEXT REFERENCES staff(id) ON DELETE CASCADE;
   CREATE UNIQUE INDEX agents_staff ON agents(project_id, staff_id) WHERE staff_id IS NOT NULL;
   `,
+  `
+  ALTER TABLE runs DROP COLUMN cost_usd;
+  UPDATE projects SET settings = json_remove(settings, '$.weeklyBudgetUsd');
+  `,
 ];

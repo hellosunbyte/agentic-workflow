@@ -19,7 +19,6 @@ export class MockProvider implements AgentProvider {
   constructor(
     private opts: {
       delayMs?: number;
-      costUsd?: number;
       script?: Partial<Record<AgentRunRequest['role'], Script>>;
     } = {},
   ) {}
@@ -28,13 +27,7 @@ export class MockProvider implements AgentProvider {
     if (this.opts.delayMs) await sleep(this.opts.delayMs, undefined, { signal: req.signal });
     const script = this.opts.script?.[req.role];
     const text = script ? await script(req) : this.defaultFor(req);
-    return {
-      text,
-      costUsd: this.opts.costUsd ?? 0.05,
-      inputTokens: 1000,
-      outputTokens: 200,
-      costEstimated: false,
-    };
+    return { text, inputTokens: 1000, outputTokens: 200 };
   }
 
   private defaultFor(req: AgentRunRequest): string {

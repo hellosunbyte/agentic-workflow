@@ -259,9 +259,7 @@ describe('Runner with Staff', () => {
     ).json();
     await put(`/api/projects/${project.id}/staff`, { staffIds: [ada.id] });
 
-    const run = vi
-      .fn()
-      .mockResolvedValue({ text: 'Done', costUsd: 0, inputTokens: 0, outputTokens: 0, costEstimated: true });
+    const run = vi.fn().mockResolvedValue({ text: 'Done', inputTokens: 0, outputTokens: 0 });
     const providers = vi.fn(() => ({ id: 'api' as const, run }));
     const runner = new AgentRunner(ctx.store, providers, ctx.config, secretsFor(ctx));
     const agent = ctx.store.listAgents(project.id).find((a) => a.staffId === ada.id)!;

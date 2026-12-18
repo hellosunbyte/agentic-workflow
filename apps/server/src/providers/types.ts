@@ -23,8 +23,6 @@ export interface AgentRunRequest {
   /** `read-only` agents may read and search; `write` agents may edit files and run commands in cwd. */
   access: 'read-only' | 'write';
   signal?: AbortSignal;
-  /** Hard stop for this run, where the provider supports it. */
-  maxBudgetUsd?: number;
   /** Short progress lines (assistant text) for the activity feed. */
   onProgress?: (line: string) => void;
   /** A Staff member's account; absent = the machine's sign-in. Required by the `api` provider. */
@@ -34,11 +32,8 @@ export interface AgentRunRequest {
 export interface AgentRunResult {
   /** The agent's final message. */
   text: string;
-  costUsd: number;
   inputTokens: number;
   outputTokens: number;
-  /** True when the provider doesn't report cost (e.g. subscription login) and costUsd is an estimate or 0. */
-  costEstimated: boolean;
 }
 
 /**

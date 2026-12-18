@@ -14,7 +14,6 @@ import { buildGraph, type PanelInfo } from '../canvas/graph';
 import { FlowNode, type FlowNodeType } from '../canvas/FlowNode';
 import { CloseIcon, FitIcon, ZoomInIcon, ZoomOutIcon } from '../components/icons';
 import { useProject } from '../layouts/ProjectLayout';
-import { money } from '../lib/format';
 
 const nodeTypes = { cr: FlowNode };
 
@@ -180,10 +179,6 @@ function CanvasInner() {
             </span>
           </>
         )}
-        <span className="sep">·</span>
-        <span>
-          {money(stats.spendThisWeekUsd)} of {money(project.settings.weeklyBudgetUsd)} this week
-        </span>
       </div>
 
       {panel && <NodePanel panel={panel} onClose={() => setSel(null)} />}

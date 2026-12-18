@@ -18,7 +18,7 @@ export function seedDemo(store: Store): string {
     name: 'Skyrunner web port',
     brief,
     repo: 'you/skyrunner',
-    settings: { testCommand: 'npx playwright test', weeklyBudgetUsd: 120 },
+    settings: { testCommand: 'npx playwright test' },
   });
   ensureTeam(store, p);
   store.updateProject(p.id, { status: 'active', running: false });
@@ -238,15 +238,15 @@ export function seedDemo(store: Store): string {
     recommended: 1,
   });
 
-  const runs: [typeof atlas, number, number][] = [
-    [atlas, 4.1, 50],
-    [nova, 11.6, 40],
-    [rio, 8.2, 30],
-    [kai, 9.4, 20],
-    [vera, 4.3, 10],
-    [sage, 3.4, 5],
+  const runs: [typeof atlas, number][] = [
+    [atlas, 50],
+    [nova, 40],
+    [rio, 30],
+    [kai, 20],
+    [vera, 10],
+    [sage, 5],
   ];
-  for (const [a, cost, minAgo] of runs) {
+  for (const [a, minAgo] of runs) {
     const r = store.startRun({
       projectId: p.id,
       agentId: a.id,
@@ -258,7 +258,6 @@ export function seedDemo(store: Store): string {
     store.db.prepare('UPDATE runs SET started_at = ? WHERE id = ?').run(ago(minAgo), r.id);
     store.finishRun(r.id, {
       status: 'ok',
-      costUsd: cost,
       inputTokens: 0,
       outputTokens: 0,
       summary: 'Sample run',

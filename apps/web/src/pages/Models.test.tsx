@@ -25,7 +25,7 @@ function renderNewProject() {
     { path: '/projects/p/canvas', element: <p>Plan created</p> },
   ]);
   render(<RouterProvider router={router} />);
-  fireEvent.click(screen.getByText(/^Rules and budget/));
+  fireEvent.click(screen.getByText(/^Rules/));
   return router;
 }
 
@@ -59,7 +59,6 @@ function renderSettings() {
       tasksTotal: 0,
       tasksDone: 0,
       shippedThisWeek: 0,
-      spendThisWeekUsd: 0,
       currentMilestone: null,
     },
     agents: [],

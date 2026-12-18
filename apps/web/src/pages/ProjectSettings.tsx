@@ -210,9 +210,9 @@ export function ProjectSettingsPage() {
 
         <section className="card stack" aria-labelledby="ps-team">
           <h2 id="ps-team" className="card-title">
-            Team and budget
+            Team
           </h2>
-          <div className="grid-3">
+          <div className="grid-2">
             <label className="field">
               Developers
               <input
@@ -233,15 +233,6 @@ export function ProjectSettingsPage() {
                 max={20}
                 value={s.maxConcurrency}
                 onChange={(e) => setS({ ...s, maxConcurrency: num(e.target.value) })}
-              />
-            </label>
-            <label className="field">
-              Weekly budget (USD)
-              <input
-                className="input"
-                inputMode="decimal"
-                value={s.weeklyBudgetUsd}
-                onChange={(e) => setS({ ...s, weeklyBudgetUsd: num(e.target.value) })}
               />
             </label>
           </div>

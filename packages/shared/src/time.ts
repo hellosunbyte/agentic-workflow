@@ -1,4 +1,4 @@
-/** Monday 00:00 UTC of the week containing `d`. Budgets and "this week" counts use it. */
+/** Monday 00:00 UTC of the week containing `d`. "This week" counts use it. */
 export function startOfWeek(d: Date = new Date()): Date {
   const day = (d.getUTCDay() + 6) % 7; // Monday = 0
   return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - day));

@@ -97,7 +97,7 @@ brief ─▶ planner ─▶ plan (you approve) ─▶ issues labelled `ready`
 - **Plan approval.** A ready-plan notification opens the conversation and review actions. Nothing
   starts until you approve. Ask for changes, edit tasks yourself, or download the plan as Markdown.
 - **Dispatcher.** Every few seconds it hands unblocked tasks to free developers, gives the oldest PR
-  to QA and to the reviewer, and stops starting work when the weekly budget is spent.
+  to QA and to the reviewer.
 - **QA and review.** Failed QA goes back to the developer with the report; after three failed attempts
   the task asks you. Requested changes go back up to the review-round limit; then the PR is held for you.
 - **Merge gate.** Auto-merges when tests pass, the reviewer approves and nothing in your rules needs
@@ -147,13 +147,13 @@ dependencies as a Markdown file. The download reflects the latest saved edits.
 
 | Screen      | What you do there                                                                        |
 | ----------- | ---------------------------------------------------------------------------------------- |
-| Projects    | All projects, progress, spend vs budget, pause or resume each one                        |
-| New project | Write the brief, attach docs, pick a GitHub repo or local folder, rules, budget          |
+| Projects    | All projects, progress, pause or resume each one                                         |
+| New project | Write the brief, attach docs, pick a GitHub repo or local folder, rules                  |
 | Canvas      | The live workflow: who is working on what, what is waiting on you; click a node for more |
 | Tasks       | Every task by milestone and status, its timeline, issue and PR; add or cancel tasks      |
 | Decisions   | Questions and held PRs, with options, a recommendation and a note for the agent          |
 | Staff       | Your own agents: role, model from any provider, API key, Markdown instructions; projects |
-| Settings    | GitHub status, providers, Telegram; per project: team, budget, tests, merge rules        |
+| Settings    | GitHub status, providers, Telegram; per project: team, tests, merge rules                |
 | Terminal    | A shell on the server machine; sign in to Claude, Codex or Gemini from the browser       |
 
 ## Terminal
@@ -200,7 +200,7 @@ returns `{enabled, reason?}`.
 3. Enter both in Settings (or `.env`) and press **Send a test message**.
 
 Each new decision arrives with one button per option; pressing one answers it. The bot also tells
-you when a plan is ready, a plan failed, the budget is reached or a project is done. It polls
+you when a plan is ready, a plan failed or a project is done. It polls
 Telegram, so the server needs no public address. Button presses from other chats are ignored.
 
 ## Configuration
