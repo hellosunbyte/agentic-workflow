@@ -233,5 +233,5 @@ docs/            Agents, providers and the roadmap for other models
 
 Agents run on Claude, Codex or Gemini with the machine's login, or, through
 [Staff](docs/agents.md#staff-your-own-agents-on-any-model), on any model behind an OpenAI-compatible
-API key (OpenRouter, NVIDIA Build, OpenAI, Groq, Together, local Ollama, …). Next: per-provider
-pricing everywhere and model fallbacks. Details in [docs/agents.md](docs/agents.md).
+API key (OpenRouter, NVIDIA Build, OpenAI, Groq, Together, local Ollama, …). Next: model fallbacks.
+Details in [docs/agents.md](docs/agents.md).

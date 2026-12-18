@@ -65,9 +65,6 @@ const memberBody = z.object({
   model: z.string().trim().max(STAFF_LIMITS.model).default(''),
   effort: z.enum(THINKING_EFFORTS).optional(),
   instructions: z.string().max(STAFF_LIMITS.instructions).default(''),
-  pricing: z
-    .object({ inPerMTok: z.number().min(0).max(10000), outPerMTok: z.number().min(0).max(10000) })
-    .default({ inPerMTok: 0, outPerMTok: 0 }),
 });
 
 const projectStaffBody = z.object({ staffIds: z.array(z.string()).max(50) });
@@ -77,6 +74,7 @@ const MODELS_TTL_MS = 10 * 60_000;
 export async function staffRoutes(app: FastifyInstance, ctx: AppContext) {
   const { store } = ctx;
   const secrets = () => secretsFor(ctx);
+  const busy = (agentId: string) => ctx.hooks.isAgentBusy?.(agentId) ?? false;
   const modelCache = new Map<string, { at: number; version: string; models: RemoteModel[] }>();
 
   const fail = (status: number, message: string): never => {
@@ -191,6 +189,17 @@ export async function staffRoutes(app: FastifyInstance, ctx: AppContext) {
     const saved = body.id ? (store.getConnection(body.id) ?? fail(404, 'Connection not found')) : null;
     const baseUrl = body.baseUrl || connectionPreset(body.kind).baseUrl;
     if (!baseUrl) fail(400, 'Enter the API base URL');
+    // A saved key only ever goes to the server it was saved for; a new URL needs the key typed again.
+    const trim = (u: string) => u.trim().replace(/\/+$/, '');
+    if (
+      saved &&
+      body.apiKey === undefined &&
+      (saved.kind !== body.kind || trim(saved.baseUrl) !== trim(baseUrl))
+    )
+      return {
+        ok: false,
+        error: 'The provider or URL changed, so the saved key is not sent. Enter the API key to test it.',
+      };
     const conn =
       saved && body.apiKey === undefined
         ? { ...runConnection(saved), kind: body.kind, baseUrl }
@@ -245,7 +254,7 @@ export async function staffRoutes(app: FastifyInstance, ctx: AppContext) {
     const input = memberBody.parse(req.body) as StaffMemberInput;
     validateMember(input, before.id);
     if (input.role !== before.role) {
-      assertStaffIdle(store, before.id, 'change their role');
+      assertStaffIdle(store, before.id, 'change their role', busy);
       if (input.role === 'planner') {
         for (const pid of before.projectIds) {
           const other = store.listAgents(pid).find((a) => a.role === 'planner' && a.staffId);
@@ -259,7 +268,7 @@ export async function staffRoutes(app: FastifyInstance, ctx: AppContext) {
     }
     const member = store.tx(() => {
       const m = store.updateStaff(before.id, input);
-      if (input.role !== before.role) refreshTeams(store, before.projectIds);
+      if (input.role !== before.role) refreshTeams(store, before.projectIds, busy);
       return m;
     });
     return member;
@@ -267,10 +276,10 @@ export async function staffRoutes(app: FastifyInstance, ctx: AppContext) {
 
   app.delete<{ Params: { id: string } }>('/api/staff/:id', async (req, reply) => {
     const member = store.getStaff(req.params.id) ?? fail(404, 'Staff member not found');
-    assertStaffIdle(store, member.id, 'remove them');
+    assertStaffIdle(store, member.id, 'remove them', busy);
     store.tx(() => {
       store.deleteStaff(member.id);
-      refreshTeams(store, member.projectIds);
+      refreshTeams(store, member.projectIds, busy);
     });
     return reply.code(204).send();
   });
@@ -280,7 +289,7 @@ export async function staffRoutes(app: FastifyInstance, ctx: AppContext) {
   app.put<{ Params: { id: string } }>('/api/projects/:id/staff', async (req) => {
     const project = store.getProject(req.params.id) ?? fail(404, 'Project not found');
     const { staffIds } = projectStaffBody.parse(req.body);
-    setProjectStaff(store, project, staffIds);
+    setProjectStaff(store, project, staffIds, busy);
     return store.listAgents(project.id);
   });
 }

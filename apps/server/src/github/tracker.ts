@@ -21,6 +21,7 @@ export function issueBody(task: Task, byId: Map<string, Task>): string {
  * Label updates are best-effort; failures are logged as events and retried on the next change.
  */
 export class Tracker {
+  private publishing = new Map<string, Promise<void>>();
   constructor(
     private store: Store,
     private github: GitHubClient,
@@ -66,6 +67,14 @@ export class Tracker {
   }
 
   async publishTask(taskId: string): Promise<void> {
+    const existing = this.publishing.get(taskId);
+    if (existing) return existing;
+    const work = this.publishTaskOnce(taskId).finally(() => this.publishing.delete(taskId));
+    this.publishing.set(taskId, work);
+    return work;
+  }
+
+  private async publishTaskOnce(taskId: string): Promise<void> {
     const task = this.store.getTask(taskId)!;
     if (task.issueNumber) return;
     const project = this.store.getProject(task.projectId)!;

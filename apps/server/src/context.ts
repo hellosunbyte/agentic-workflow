@@ -16,8 +16,13 @@ export interface EngineHooks {
   onProjectResumed?(projectId: string): void;
   createIssueForTask?(taskId: string): Promise<void>;
   cancelTask?(taskId: string): Promise<void>;
+  stopPlanner?(projectId: string): Promise<void>;
+  deleteProject?(projectId: string): Promise<void>;
+  isProjectDeleting?(projectId: string): boolean;
   sendTestMessage?(): Promise<void>;
   telegramEnabled?(): boolean;
+  /** Whether the engine has work in hand for an agent, which its database status may not show yet. */
+  isAgentBusy?(agentId: string): boolean;
 }
 
 export interface AppContext {

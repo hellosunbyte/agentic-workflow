@@ -165,7 +165,11 @@ Gemini API, Groq, Together AI, DeepSeek, Mistral, xAI, Fireworks, Ollama and LM 
 takes any OpenAI-compatible URL (vLLM, llama.cpp, a gateway). **Test connection** lists the
 provider's models to check the key. Keys are encrypted with AES-256-GCM (`SECRETS_KEY`, or a random
 key in `DATA_DIR/secret.key`), never sent back to the browser (only the last four characters are
-shown), and given to an agent only for its own runs, not to the shell commands it runs.
+shown), and given to an agent only for its own runs. The built-in agent keeps the key out of the
+commands it runs. Claude Code and Gemini need it as an environment variable (`ANTHROPIC_API_KEY`
+/ `ANTHROPIC_AUTH_TOKEN`, `GEMINI_API_KEY`), so the shell commands they run can read it: a
+malicious repo could tell the agent to send it somewhere. Use those with your own key only on repos
+you trust.
 
 **Members** have a name, a role (planner, developer, QA or reviewer), what they run on, a model and
 Markdown instructions:
@@ -205,10 +209,6 @@ Paths are confined to the working directory, symlinks included. Older tool outpu
 when the history grows past about 240k characters. Rate limits and transient errors are retried
 with backoff. Thinking effort goes out as `reasoning_effort` (OpenAI, Gemini API) or
 `reasoning.effort` (OpenRouter), with Extra high and Max sent as High.
-
-**Cost**: OpenRouter reports each request's cost, which counts toward the weekly budget exactly.
-For other providers, set the member's **Cost estimate** (USD per million input and output tokens);
-otherwise their runs count as $0. A run stops once its cost passes the project's remaining budget.
 
 ## Adding a provider
 

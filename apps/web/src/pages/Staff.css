@@ -103,16 +103,6 @@
   flex: 1;
 }
 
-.pricing summary {
-  cursor: pointer;
-  font-size: 13px;
-  color: var(--text-muted);
-}
-
-.pricing[open] summary {
-  margin-bottom: 8px;
-}
-
 .model-info {
   display: flex;
   flex-wrap: wrap;

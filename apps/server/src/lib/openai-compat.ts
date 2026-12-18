@@ -128,12 +128,11 @@ interface ModelsPayload {
     name?: string;
     display_name?: string;
     context_length?: number;
-    pricing?: { prompt?: string | number; completion?: string | number };
     supported_parameters?: string[];
   }[];
 }
 
-/** GET /models, normalised. OpenRouter adds names, context lengths, prices and tool support. */
+/** GET /models, normalised. OpenRouter adds names, context lengths and tool support. */
 export async function listModels(
   c: RunConnection,
   opts: { signal?: AbortSignal; fetchImpl?: typeof fetch } = {},
@@ -150,21 +149,14 @@ export async function listModels(
   }
   if (!res.ok) throw new ApiError(`${res.status}: ${await errorText(res)}`, res.status);
   const payload = (await res.json()) as ModelsPayload;
-  const perMTok = (v: string | number | undefined) => {
-    const n = Number(v);
-    return Number.isFinite(n) && n >= 0 ? Math.round(n * 1e6 * 1e4) / 1e4 : undefined;
-  };
   const models: RemoteModel[] = (payload.data ?? [])
     .filter((m) => typeof m.id === 'string' && m.id)
     .map((m) => {
       const id = m.id!.replace(/^models\//, '');
-      const inP = perMTok(m.pricing?.prompt);
-      const outP = perMTok(m.pricing?.completion);
       return {
         id,
         ...(m.name || m.display_name ? { name: m.name ?? m.display_name } : {}),
         ...(m.context_length ? { contextLength: m.context_length } : {}),
-        ...(inP !== undefined && outP !== undefined ? { pricing: { inPerMTok: inP, outPerMTok: outP } } : {}),
         ...(m.supported_parameters ? { tools: m.supported_parameters.includes('tools') } : {}),
       };
     });

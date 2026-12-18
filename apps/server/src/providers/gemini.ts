@@ -71,6 +71,7 @@ export class GeminiProvider implements AgentProvider {
         {
           cwd,
           signal: req.signal,
+          killSignal: 'SIGKILL',
           encoding: 'utf8',
           maxBuffer: 16 * 1024 * 1024,
           // A Staff member's Gemini API key, for Antigravity setups that read it from the environment.
@@ -142,7 +143,7 @@ export class GeminiProvider implements AgentProvider {
     const inputTokens = output.usage?.input_tokens ?? 0;
     // agy includes thinking tokens in output_tokens; do not count them twice.
     const outputTokens = output.usage?.output_tokens ?? 0;
-    const pricing = req.pricing ?? this.pricing;
+    const pricing = this.pricing;
     const costUsd = (inputTokens / 1e6) * pricing.inPerMTok + (outputTokens / 1e6) * pricing.outPerMTok;
     req.onProgress?.(output.response.trim().split('\n')[0]!.slice(0, 200));
     return { text: output.response, costUsd, inputTokens, outputTokens, costEstimated: true };

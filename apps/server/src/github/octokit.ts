@@ -2,13 +2,28 @@ import { Octokit } from '@octokit/rest';
 import { STATUS_LABELS } from '@control-room/shared';
 import { LABEL_COLORS, parseRepo, type GitHubClient, type IssueRef, type PrFile } from './types';
 
+const GITHUB_REQUEST_TIMEOUT_MS = 60_000;
+
 /** GitHub over a personal access token (needs repo contents, issues, pull requests, checks). */
 export class OctokitGitHub implements GitHubClient {
   readonly mode = 'live' as const;
   private octokit: Octokit;
 
   constructor(private token: string) {
-    this.octokit = new Octokit({ auth: token, userAgent: 'control-room' });
+    this.octokit = new Octokit({
+      auth: token,
+      userAgent: 'control-room',
+      // A hung request would otherwise hold merges, cancels and deletes that wait for it.
+      request: {
+        fetch: (url: string, init: RequestInit = {}) => {
+          const timeout = AbortSignal.timeout(GITHUB_REQUEST_TIMEOUT_MS);
+          return fetch(url, {
+            ...init,
+            signal: init.signal ? AbortSignal.any([init.signal, timeout]) : timeout,
+          });
+        },
+      },
+    });
   }
 
   async cloneUrl(repo: string) {
@@ -113,10 +128,20 @@ export class OctokitGitHub implements GitHubClient {
         merge_method: 'squash',
         commit_title: title,
       });
-      return { merged: data.merged, message: data.message };
+      if (data.merged) return { merged: true, message: data.message };
+      return this.mergeFailure(repo, pr, data.message);
     } catch (e) {
-      return { merged: false, message: (e as Error).message };
+      const status = (e as { status?: number }).status;
+      return this.mergeFailure(repo, pr, (e as Error).message, status === 405 || status === 409);
     }
+  }
+
+  private async mergeFailure(repo: string, pr: number, message: string, mayConflict = true) {
+    if (!mayConflict) return { merged: false, message, needsYou: true };
+    // Only confirmed conflicts are useful developer work; protection, auth and API failures need you.
+    const pull = await this.octokit.pulls.get({ ...parseRepo(repo), pull_number: pr }).catch(() => null);
+    const conflict = pull?.data.mergeable === false && pull.data.mergeable_state === 'dirty';
+    return { merged: false, message, needsYou: !conflict };
   }
 
   async closePullRequest(repo: string, pr: number) {

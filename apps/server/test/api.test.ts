@@ -9,6 +9,29 @@ async function setup() {
 }
 
 describe('API', () => {
+  it('keeps tasks out of the queue until issue publication succeeds and allows retry', async () => {
+    const { ctx, app } = await setup();
+    const p = ctx.store.createProject({ name: 'P', brief: 'B', repo: 'me/repo' });
+    ctx.store.updateProject(p.id, { status: 'active', running: true });
+    ctx.hooks.createIssueForTask = async (id) => {
+      expect(ctx.store.getTask(id)!.status).toBe('draft');
+      throw new Error('GitHub unavailable');
+    };
+    const response = await app.inject({
+      method: 'POST',
+      url: `/api/projects/${p.id}/tasks`,
+      payload: { title: 'T' },
+    });
+    expect(response.statusCode).toBe(502);
+    const [task] = ctx.store.listTasks(p.id);
+    expect(task).toMatchObject({ status: 'draft', issueNumber: null });
+    ctx.hooks.createIssueForTask = async (id) => {
+      ctx.store.updateTask(id, { issueNumber: 7 });
+    };
+    const retry = await app.inject({ method: 'POST', url: `/api/tasks/${task!.id}/publish` });
+    expect(retry.json()).toMatchObject({ status: 'ready', issueNumber: 7 });
+  });
+
   it('health', async () => {
     const { app } = await setup();
     expect((await app.inject('/api/health')).json()).toEqual({ ok: true });
@@ -207,18 +230,21 @@ describe('API', () => {
     expect((await app.inject({ method: 'DELETE', url: `/api/tasks/${live.id}` })).statusCode).toBe(409);
   });
 
-  it('cancels queued tasks through the engine', async () => {
-    const { ctx, app } = await setup();
-    const cancelled: string[] = [];
-    ctx.hooks.cancelTask = async (id) => {
-      cancelled.push(id);
-      ctx.store.updateTask(id, { status: 'cancelled' });
-    };
-    const p = ctx.store.createProject({ name: 'X', brief: 'x', repo: 'me/x' });
-    const t = ctx.store.createTask({ projectId: p.id, title: 'A', status: 'ready' });
-    const res = await app.inject({ method: 'POST', url: `/api/tasks/${t.id}/cancel` });
-    expect(res.json().status).toBe('cancelled');
-    expect(cancelled).toEqual([t.id]);
-    expect((await app.inject({ method: 'POST', url: `/api/tasks/${t.id}/cancel` })).statusCode).toBe(409);
-  });
+  it.each(['ready', 'coding', 'qa', 'review', 'waiting'] as const)(
+    'cancels %s tasks through the engine',
+    async (status) => {
+      const { ctx, app } = await setup();
+      const cancelled: string[] = [];
+      ctx.hooks.cancelTask = async (id) => {
+        cancelled.push(id);
+        ctx.store.updateTask(id, { status: 'cancelled' });
+      };
+      const p = ctx.store.createProject({ name: 'X', brief: 'x', repo: 'me/x' });
+      const t = ctx.store.createTask({ projectId: p.id, title: 'A', status });
+      const res = await app.inject({ method: 'POST', url: `/api/tasks/${t.id}/cancel` });
+      expect(res.json().status).toBe('cancelled');
+      expect(cancelled).toEqual([t.id]);
+      expect((await app.inject({ method: 'POST', url: `/api/tasks/${t.id}/cancel` })).statusCode).toBe(409);
+    },
+  );
 });

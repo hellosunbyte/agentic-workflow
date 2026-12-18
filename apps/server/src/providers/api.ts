@@ -52,7 +52,6 @@ export class ApiAgentProvider implements AgentProvider {
     if (!req.model) throw new Error('API agents need a model; pick one in Staff');
     const preset = connectionPreset(c.kind);
     const maxTurns = this.options.maxTurns ?? 150;
-    const pricing = req.pricing;
 
     const messages: ChatMessage[] = [
       { role: 'system', content: `${BASE_PROMPT}\n\n${req.systemPrompt}` },
@@ -63,12 +62,8 @@ export class ApiAgentProvider implements AgentProvider {
     let outputTokens = 0;
     let reportedCost = 0;
     let costReported = false;
-    const cost = () =>
-      costReported
-        ? reportedCost
-        : pricing
-          ? (inputTokens / 1e6) * pricing.inPerMTok + (outputTokens / 1e6) * pricing.outPerMTok
-          : 0;
+    // Only a cost the provider reports (OpenRouter) is counted; others record tokens and $0.
+    const cost = () => reportedCost;
     const fail = (message: string, cause?: unknown) =>
       Object.assign(new Error(message, { cause }), { costUsd: cost(), inputTokens, outputTokens });
 

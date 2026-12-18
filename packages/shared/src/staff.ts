@@ -187,8 +187,6 @@ export interface StaffMember {
   effort?: ThinkingEffort;
   /** Markdown appended to the role's built-in instructions on every run. */
   instructions: string;
-  /** Optional USD per million tokens, to estimate cost when the provider doesn't report it. */
-  pricing: { inPerMTok: number; outPerMTok: number };
   /** Projects this member is on. */
   projectIds: string[];
   createdAt: string;
@@ -202,8 +200,6 @@ export interface RemoteModel {
   id: string;
   name?: string;
   contextLength?: number;
-  /** USD per million tokens, when the provider lists prices (OpenRouter). */
-  pricing?: { inPerMTok: number; outPerMTok: number };
   /** Whether the model advertises tool calling (OpenRouter); undefined = unknown. */
   tools?: boolean;
 }

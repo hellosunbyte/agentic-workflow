@@ -177,6 +177,74 @@ describe('Staff API', () => {
     expect((await put(`/api/projects/${project.id}/staff`, { staffIds: [] })).statusCode).toBe(409);
     expect((await app.inject({ method: 'DELETE', url: `/api/staff/${p1.id}` })).statusCode).toBe(409);
   });
+
+  it('refuses to remove a member the engine has busy before the database shows it', async () => {
+    const { ctx, app, post, put } = await setup();
+    const p1 = (await post('/api/staff', member({ name: 'P1', role: 'planner', engine: 'mock' }))).json();
+    const project = (
+      await post('/api/projects', {
+        name: 'P',
+        brief: 'b',
+        repo: 'me/p',
+        generatePlan: false,
+        staffIds: [p1.id],
+      })
+    ).json();
+    const planner = ctx.store.listAgents(project.id).find((a) => a.staffId === p1.id)!;
+    expect(planner.status).toBe('idle');
+    ctx.hooks.isAgentBusy = (id) => id === planner.id;
+    expect((await put(`/api/projects/${project.id}/staff`, { staffIds: [] })).statusCode).toBe(409);
+    expect((await app.inject({ method: 'DELETE', url: `/api/staff/${p1.id}` })).statusCode).toBe(409);
+    expect(ctx.store.getAgent(planner.id)).toBeTruthy();
+  });
+});
+
+describe('Connection test', () => {
+  it('sends a saved key only to the URL it was saved for', async () => {
+    const { post } = await setup();
+    const c = (
+      await post('/api/connections', { name: 'OR', kind: 'openrouter', apiKey: 'sk-or-saved' })
+    ).json();
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async () => Response.json({ data: [] }));
+    try {
+      const moved = await post('/api/connections/test', {
+        id: c.id,
+        kind: 'openrouter',
+        baseUrl: 'https://attacker.example/v1',
+      });
+      expect(moved.json()).toMatchObject({ ok: false });
+      const otherKind = await post('/api/connections/test', {
+        id: c.id,
+        kind: 'openai',
+        baseUrl: 'https://openrouter.ai/api/v1',
+      });
+      expect(otherKind.json()).toMatchObject({ ok: false });
+      expect(fetchSpy).not.toHaveBeenCalled();
+
+      const same = await post('/api/connections/test', {
+        id: c.id,
+        kind: 'openrouter',
+        baseUrl: 'https://openrouter.ai/api/v1/',
+      });
+      expect(same.json()).toMatchObject({ ok: true, models: 0 });
+      const [url, init] = fetchSpy.mock.calls[0]!;
+      expect(String(url)).toBe('https://openrouter.ai/api/v1/models');
+      expect(new Headers(init?.headers).get('authorization')).toBe('Bearer sk-or-saved');
+
+      // A key typed in the dialog may go to a new URL: it is the caller's own.
+      const typed = await post('/api/connections/test', {
+        id: c.id,
+        kind: 'openrouter',
+        baseUrl: 'https://other.example/v1',
+        apiKey: 'sk-typed',
+      });
+      expect(typed.json()).toMatchObject({ ok: true });
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
 });
 
 describe('Runner with Staff', () => {
@@ -185,12 +253,7 @@ describe('Runner with Staff', () => {
     const c = (
       await post('/api/connections', { name: 'OR', kind: 'openrouter', apiKey: 'sk-or-xyz' })
     ).json();
-    const ada = (
-      await post(
-        '/api/staff',
-        member({ connectionId: c.id, effort: 'high', pricing: { inPerMTok: 1, outPerMTok: 2 } }),
-      )
-    ).json();
+    const ada = (await post('/api/staff', member({ connectionId: c.id, effort: 'high' }))).json();
     const project = (
       await post('/api/projects', { name: 'P', brief: 'b', repo: 'me/p', generatePlan: false })
     ).json();
@@ -216,8 +279,8 @@ describe('Runner with Staff', () => {
       model: 'meta/llama-3.3-70b-instruct',
       effort: 'high',
       connection: { kind: 'openrouter', baseUrl: 'https://openrouter.ai/api/v1', apiKey: 'sk-or-xyz' },
-      pricing: { inPerMTok: 1, outPerMTok: 2 },
     });
+    expect(req).not.toHaveProperty('pricing');
     expect(req.systemPrompt).toMatch(/^ROLE\n\n## Your instructions as Ada/);
     expect(req.systemPrompt).toContain('- Write tests');
     expect(ctx.store.listRuns(project.id)[0]).toMatchObject({

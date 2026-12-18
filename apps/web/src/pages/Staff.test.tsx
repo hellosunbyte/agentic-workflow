@@ -23,7 +23,6 @@ const ada: StaffMember = {
   connectionId: 'con1',
   model: 'z/model',
   instructions: '# Rules\n\n- Write **tests**',
-  pricing: { inPerMTok: 0, outPerMTok: 0 },
   projectIds: [],
   createdAt: now,
   updatedAt: now,

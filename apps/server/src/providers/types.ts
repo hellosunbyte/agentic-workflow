@@ -1,6 +1,9 @@
 import type { AgentRole, ConnectionKind, ProviderId, ThinkingEffort } from '@control-room/shared';
 
-/** A Staff connection, decrypted for one run. Never logged or passed to agent commands. */
+/**
+ * A Staff connection, decrypted for one run. Never logged. The built-in agent keeps it out of
+ * run_command; the Claude and Gemini CLIs need it in their environment, which their shell commands inherit.
+ */
 export interface RunConnection {
   kind: ConnectionKind;
   /** OpenAI-compatible base URL (…/v1). */
@@ -26,8 +29,6 @@ export interface AgentRunRequest {
   onProgress?: (line: string) => void;
   /** A Staff member's account; absent = the machine's sign-in. Required by the `api` provider. */
   connection?: RunConnection;
-  /** USD per million tokens, to estimate cost when the provider doesn't report it. */
-  pricing?: { inPerMTok: number; outPerMTok: number };
 }
 
 export interface AgentRunResult {

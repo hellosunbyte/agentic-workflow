@@ -17,7 +17,7 @@ export class CodexProvider implements AgentProvider {
     const codex = req.connection
       ? new Codex({ apiKey: req.connection.apiKey, baseUrl: req.connection.baseUrl })
       : this.codex;
-    const pricing = req.pricing ?? this.pricing;
+    const pricing = this.pricing;
     const thread = codex.startThread({
       workingDirectory: req.cwd,
       model: req.model || undefined,

@@ -186,7 +186,6 @@ describe('listModels', () => {
             id: 'z/model',
             name: 'Zed',
             context_length: 131072,
-            pricing: { prompt: '0.000003', completion: '0.000015' },
             supported_parameters: ['tools', 'temperature'],
           },
           { id: 'models/gemini-x' },
@@ -198,7 +197,6 @@ describe('listModels', () => {
         id: 'z/model',
         name: 'Zed',
         contextLength: 131072,
-        pricing: { inPerMTok: 3, outPerMTok: 15 },
         tools: true,
       },
     ]);

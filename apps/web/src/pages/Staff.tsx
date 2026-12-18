@@ -186,7 +186,6 @@ const EMPTY: StaffMemberInput = {
   connectionId: null,
   model: '',
   instructions: '',
-  pricing: { inPerMTok: 0, outPerMTok: 0 },
 };
 
 function toInput(m: StaffMember | undefined): StaffMemberInput {
@@ -430,39 +429,6 @@ function MemberEditor({
             />
           </div>
         )}
-        {form.engine !== 'mock' && form.engine !== 'claude' && (
-          <details className="pricing">
-            <summary>Cost estimate</summary>
-            <p className="hint faint small">
-              USD per million tokens, used for budgets when the provider doesn’t report cost. OpenRouter
-              reports it, so you can leave these at 0 there.
-            </p>
-            <div className="grid-2">
-              <label className="field">
-                Input $ / M tokens
-                <input
-                  className="input"
-                  inputMode="decimal"
-                  value={form.pricing.inPerMTok}
-                  onChange={(e) =>
-                    set('pricing', { ...form.pricing, inPerMTok: Math.max(0, Number(e.target.value) || 0) })
-                  }
-                />
-              </label>
-              <label className="field">
-                Output $ / M tokens
-                <input
-                  className="input"
-                  inputMode="decimal"
-                  value={form.pricing.outPerMTok}
-                  onChange={(e) =>
-                    set('pricing', { ...form.pricing, outPerMTok: Math.max(0, Number(e.target.value) || 0) })
-                  }
-                />
-              </label>
-            </div>
-          </details>
-        )}
       </section>
 
       <InstructionsField
@@ -582,11 +548,6 @@ function ApiModelField({
         <p className="model-info small">
           {info.name && <b>{info.name}</b>}
           {info.contextLength ? <span>{Math.round(info.contextLength / 1000)}k context</span> : null}
-          {info.pricing ? (
-            <span>
-              ${info.pricing.inPerMTok} in / ${info.pricing.outPerMTok} out per M tokens
-            </span>
-          ) : null}
           {info.tools === false && (
             <span className="warn">This model doesn’t list tool calling; it can’t read or edit code.</span>
           )}

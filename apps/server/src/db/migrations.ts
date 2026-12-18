@@ -131,6 +131,11 @@ export const migrations: string[] = [
   INSERT INTO plan_messages (id, project_id, role, content, created_at, kind)
     SELECT 'brief_' || id, id, 'user', brief, created_at, 'brief' FROM projects;
   `,
+  `ALTER TABLE tasks ADD COLUMN qa_failures INTEGER NOT NULL DEFAULT 0;`,
+  `ALTER TABLE tasks ADD COLUMN approved_review TEXT;
+   ALTER TABLE tasks ADD COLUMN awaiting_ci_since TEXT;`,
+  `ALTER TABLE tasks ADD COLUMN conflict_rounds INTEGER NOT NULL DEFAULT 0;`,
+  `ALTER TABLE tasks ADD COLUMN qa_head TEXT;`,
   `
   CREATE TABLE connections (
     id TEXT PRIMARY KEY,
@@ -153,7 +158,6 @@ export const migrations: string[] = [
     model TEXT NOT NULL DEFAULT '',
     effort TEXT,
     instructions TEXT NOT NULL DEFAULT '',
-    pricing TEXT NOT NULL DEFAULT '{}',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
   );

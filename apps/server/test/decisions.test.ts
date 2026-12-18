@@ -52,6 +52,20 @@ async function setup(brief: string, mock?: ConstructorParameters<typeof MockProv
 }
 
 describe('Decisions', () => {
+  it('reopens an answer when its action throws and allows a retry', async () => {
+    const s = await setup('Add a date picker to the form.', { script: addDependency });
+    await s.settle();
+    const [d] = s.store.listDecisions({ status: 'open' });
+    const merge = vi.spyOn(s.engine.gate, 'merge').mockRejectedValueOnce(new Error('Git unavailable'));
+    await expect(s.answer(0)).rejects.toThrow('Git unavailable');
+    expect(s.store.getDecision(d!.id)).toMatchObject({ status: 'open', answer: null, answeredAt: null });
+    expect(s.store.getTask(d!.taskId!)!.status).toBe('waiting');
+    await s.answer(0);
+    expect(merge).toHaveBeenCalledTimes(2);
+    expect(s.store.getDecision(d!.id)!.status).toBe('answered');
+    expect(s.store.getTask(d!.taskId!)!.status).toBe('done');
+  });
+
   it('a developer question waits for you, then resumes with your answer', async () => {
     const fallback = new MockProvider();
     const s = await setup('Store todos persistently.', {

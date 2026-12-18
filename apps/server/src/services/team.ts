@@ -13,28 +13,36 @@ export class TeamError extends Error {
 
 const ROLES: AgentRole[] = ['planner', 'developer', 'qa', 'reviewer'];
 
-/** Only an idle agent with nothing in hand may be removed from a team. */
-export const isRemovable = (a: Agent) => a.status === 'idle' && !a.currentTaskId;
+/**
+ * Whether the engine has work in hand for an agent. The database status lags behind it (a run is
+ * starting before the agent is marked working), so removals check both.
+ */
+export type BusyCheck = (agentId: string) => boolean;
+
+/** Only an idle agent with nothing in hand, in the database or in memory, may be removed from a team. */
+export const isRemovable = (a: Agent, busy?: BusyCheck) =>
+  a.status === 'idle' && !a.currentTaskId && !busy?.(a.id);
 
 /**
  * Makes sure every role has someone. A role with Staff members assigned is staffed by them
  * alone; other roles get the auto-created team (a planner, N developers, a QA agent and a reviewer).
- * Auto agents are only removed while idle; a busy one stays until a later call.
+ * Auto agents are only removed while idle; a busy one is removed when it finishes (the dispatcher
+ * calls this again then, and gives it no new work meanwhile).
  */
-export function ensureTeam(store: Store, project: Project): void {
+export function ensureTeam(store: Store, project: Project, busy?: BusyCheck): void {
   const agents = store.listAgents(project.id);
   for (const role of ROLES) {
     const staffed = agents.some((a) => a.role === role && a.staffId);
     const auto = agents.filter((a) => a.role === role && !a.staffId);
     if (staffed) {
-      for (const a of auto) if (isRemovable(a)) store.deleteAgent(a.id);
+      for (const a of auto) if (isRemovable(a, busy)) store.deleteAgent(a.id);
       continue;
     }
     const want = role === 'developer' ? project.settings.developerCount : 1;
     for (let i = auto.length; i < want; i++)
       store.createAgent({ projectId: project.id, role, name: agentName(role, i), position: i });
     // Shrink: remove idle auto agents beyond the configured count, newest first.
-    for (const extra of auto.slice(want).reverse()) if (isRemovable(extra)) store.deleteAgent(extra.id);
+    for (const extra of auto.slice(want).reverse()) if (isRemovable(extra, busy)) store.deleteAgent(extra.id);
   }
 }
 
@@ -42,7 +50,7 @@ export function ensureTeam(store: Store, project: Project): void {
  * Sets which Staff members work on a project. Removing a member who is busy there is refused,
  * so no running turn loses its agent.
  */
-export function setProjectStaff(store: Store, project: Project, staffIds: string[]): void {
+export function setProjectStaff(store: Store, project: Project, staffIds: string[], busy?: BusyCheck): void {
   const wanted = new Set(staffIds);
   const members = [...wanted].map((id) => {
     const m = store.getStaff(id);
@@ -54,9 +62,9 @@ export function setProjectStaff(store: Store, project: Project, staffIds: string
 
   const agents = store.listAgents(project.id);
   const leaving = agents.filter((a) => a.staffId && !wanted.has(a.staffId));
-  const busy = leaving.find((a) => !isRemovable(a));
-  if (busy)
-    throw new TeamError(`${busy.name} is busy on this project; wait or pause it before removing them`);
+  const held = leaving.find((a) => !isRemovable(a, busy));
+  if (held)
+    throw new TeamError(`${held.name} is busy on this project; wait or pause it before removing them`);
   const present = new Set(agents.map((a) => a.staffId).filter(Boolean));
 
   store.tx(() => {
@@ -65,7 +73,7 @@ export function setProjectStaff(store: Store, project: Project, staffIds: string
       if (!present.has(m.id))
         store.createAgent({ projectId: project.id, role: m.role, name: m.name, staffId: m.id, position: i });
     });
-    ensureTeam(store, project);
+    ensureTeam(store, project, busy);
   });
   const names = members.map((m) => `${m.name} (${ROLE_LABEL[m.role]})`).join(', ');
   store.addEvent({
@@ -76,20 +84,20 @@ export function setProjectStaff(store: Store, project: Project, staffIds: string
 }
 
 /** Before a member's role changes or they are deleted: refuse while any project has them busy. */
-export function assertStaffIdle(store: Store, staffId: string, action: string): void {
-  const busy = store.listStaffAgents(staffId).find((a) => !isRemovable(a));
-  if (busy) {
-    const project = store.getProject(busy.projectId);
+export function assertStaffIdle(store: Store, staffId: string, action: string, busy?: BusyCheck): void {
+  const held = store.listStaffAgents(staffId).find((a) => !isRemovable(a, busy));
+  if (held) {
+    const project = store.getProject(held.projectId);
     throw new TeamError(
-      `${busy.name} is busy on ${project?.name ?? 'a project'}; wait or pause it before you ${action}`,
+      `${held.name} is busy on ${project?.name ?? 'a project'}; wait or pause it before you ${action}`,
     );
   }
 }
 
 /** After a member's role changed or they left: refill the teams they were on. */
-export function refreshTeams(store: Store, projectIds: string[]): void {
+export function refreshTeams(store: Store, projectIds: string[], busy?: BusyCheck): void {
   for (const id of new Set(projectIds)) {
     const p = store.getProject(id);
-    if (p) ensureTeam(store, p);
+    if (p) ensureTeam(store, p, busy);
   }
 }

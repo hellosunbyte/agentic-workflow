@@ -278,8 +278,9 @@ function ConnectionDialog({
           </label>
         )}
         <p className="hint faint small" style={{ margin: 0 }}>
-          The key is encrypted and kept on this machine. Agents get it only for their own runs, never in shell
-          commands.
+          The key is encrypted and kept on this machine. The built-in agent keeps it out of the commands it
+          runs, but Claude Code and Gemini get it as an environment variable, so their shell commands can read
+          it. Only point those at repos you trust.
         </p>
         {test && test !== 'running' && (
           <div className={test.ok ? 'ok-banner' : 'error-banner'} role="status">
