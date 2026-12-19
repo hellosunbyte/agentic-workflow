@@ -33,12 +33,17 @@ const schema = z.object({
    * shell; there is no login). `0`: always off.
    */
   ENABLE_TERMINAL: z.enum(['', '0', '1']).default(''),
+  /**
+   * Encrypts API keys saved in Staff connections. Empty: a random key is kept in
+   * `<DATA_DIR>/secret.key`. Changing it makes saved keys unreadable.
+   */
+  SECRETS_KEY: z.string().default(''),
 });
 
-export type Config = z.infer<typeof schema> & { dataDir: string; dbPath: string };
+export type Config = z.infer<typeof schema> & { dataDir: string; dbPath: string; secretKeyFile: string };
 
 /** Kept out of every child process: agent commands and the web terminal. */
-export const SECRET_ENV_VARS = ['GITHUB_TOKEN', 'TELEGRAM_BOT_TOKEN'] as const;
+export const SECRET_ENV_VARS = ['GITHUB_TOKEN', 'TELEGRAM_BOT_TOKEN', 'SECRETS_KEY'] as const;
 
 /** The repository root, where `.env` lives and relative paths in it are resolved from. */
 export const ROOT_DIR = path.resolve(import.meta.dirname, '../../..');
@@ -59,5 +64,10 @@ export function loadEnv(): Config {
 export function loadConfig(env: NodeJS.ProcessEnv = process.env, baseDir = process.cwd()): Config {
   const parsed = schema.parse(env);
   const dataDir = path.resolve(baseDir, parsed.DATA_DIR);
-  return { ...parsed, dataDir, dbPath: path.join(dataDir, 'control-room.db') };
+  return {
+    ...parsed,
+    dataDir,
+    dbPath: path.join(dataDir, 'control-room.db'),
+    secretKeyFile: path.join(dataDir, 'secret.key'),
+  };
 }

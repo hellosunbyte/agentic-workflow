@@ -1,4 +1,15 @@
-import type { AgentRole, ProviderId, ThinkingEffort } from '@control-room/shared';
+import type { AgentRole, ConnectionKind, ProviderId, ThinkingEffort } from '@control-room/shared';
+
+/**
+ * A Staff connection, decrypted for one run. Never logged. The built-in agent keeps it out of
+ * run_command; the Claude and Gemini CLIs need it in their environment, which their shell commands inherit.
+ */
+export interface RunConnection {
+  kind: ConnectionKind;
+  /** OpenAI-compatible base URL (…/v1). */
+  baseUrl: string;
+  apiKey: string;
+}
 
 export interface AgentRunRequest {
   role: AgentRole;
@@ -12,25 +23,23 @@ export interface AgentRunRequest {
   /** `read-only` agents may read and search; `write` agents may edit files and run commands in cwd. */
   access: 'read-only' | 'write';
   signal?: AbortSignal;
-  /** Hard stop for this run, where the provider supports it. */
-  maxBudgetUsd?: number;
   /** Short progress lines (assistant text) for the activity feed. */
   onProgress?: (line: string) => void;
+  /** A Staff member's account; absent = the machine's sign-in. Required by the `api` provider. */
+  connection?: RunConnection;
 }
 
 export interface AgentRunResult {
   /** The agent's final message. */
   text: string;
-  costUsd: number;
   inputTokens: number;
   outputTokens: number;
-  /** True when the provider doesn't report cost (e.g. subscription login) and costUsd is an estimate or 0. */
-  costEstimated: boolean;
 }
 
 /**
  * A model backend. Claude (Agent SDK), Codex (Codex SDK) and Gemini (Antigravity CLI) use the
- * login on the machine running the server, plus a mock for demos and tests.
+ * login on the machine running the server or a Staff member's key; `api` is Control Room's own
+ * tool-calling agent over any OpenAI-compatible API; plus a mock for demos and tests.
  * Adding a provider = implementing this interface and registering it in providers/index.ts.
  */
 export interface AgentProvider {

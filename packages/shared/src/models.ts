@@ -64,6 +64,7 @@ export const MODEL_CATALOG: Record<ProviderId, readonly ModelOption[]> = {
     { value: 'gemini-pro-orchestrator', label: 'Orchestrator (Carbon)' },
     { value: 'gemini-pro-orchestrator-neon', label: 'Orchestrator (Neon)' },
   ],
+  api: [],
   mock: [],
 };
 

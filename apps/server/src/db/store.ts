@@ -5,6 +5,8 @@ import {
   type AgentRole,
   type AppEvent,
   type AppSettings,
+  type Connection,
+  type ConnectionKind,
   type Decision,
   type Milestone,
   type PlanMessage,
@@ -14,8 +16,12 @@ import {
   type ProjectSettingsPatch,
   type ProjectStats,
   type Run,
+  type StaffEngine,
+  type StaffMember,
+  type StaffMemberInput,
   type Task,
   type TaskStage,
+  type ThinkingEffort,
 } from '@control-room/shared';
 import type { Bus } from '../lib/bus';
 import { newId, nowIso } from '../lib/ids';
@@ -67,6 +73,33 @@ const toAgent = (r: Row): Agent => ({
   currentTaskId: (r.current_task_id as string | null) ?? null,
   activity: r.activity as string,
   statusSince: r.status_since as string,
+  staffId: (r.staff_id as string | null) ?? null,
+});
+
+const toConnection = (r: Row): Connection => ({
+  id: r.id as string,
+  name: r.name as string,
+  kind: r.kind as ConnectionKind,
+  baseUrl: r.base_url as string,
+  hasKey: r.api_key_enc !== '',
+  keyHint: r.key_hint as string,
+  createdAt: r.created_at as string,
+  updatedAt: r.updated_at as string,
+});
+
+const toStaff = (r: Row, projectIds: string[]): StaffMember => ({
+  id: r.id as string,
+  name: r.name as string,
+  role: r.role as AgentRole,
+  title: r.title as string,
+  engine: r.engine as StaffEngine,
+  connectionId: (r.connection_id as string | null) ?? null,
+  model: r.model as string,
+  ...(r.effort ? { effort: r.effort as ThinkingEffort } : {}),
+  instructions: r.instructions as string,
+  projectIds,
+  createdAt: r.created_at as string,
+  updatedAt: r.updated_at as string,
 });
 
 const toMilestone = (r: Row): Milestone => ({
@@ -130,7 +163,6 @@ const toRun = (r: Row): Run => ({
   provider: r.provider as Run['provider'],
   model: r.model as string,
   status: r.status as Run['status'],
-  costUsd: r.cost_usd as number,
   inputTokens: r.input_tokens as number,
   outputTokens: r.output_tokens as number,
   summary: r.summary as string,
@@ -369,15 +401,37 @@ export class Store {
     name: string;
     focus?: string;
     position?: number;
+    staffId?: string | null;
   }): Agent {
     const id = newId('agt');
     this.db
       .prepare(
-        `INSERT INTO agents (id, project_id, role, name, status, focus, activity, status_since, position)
-         VALUES (?, ?, ?, ?, 'idle', ?, '', ?, ?)`,
+        `INSERT INTO agents (id, project_id, role, name, status, focus, activity, status_since, position, staff_id)
+         VALUES (?, ?, ?, ?, 'idle', ?, '', ?, ?, ?)`,
       )
-      .run(id, input.projectId, input.role, input.name, input.focus ?? '', nowIso(), input.position ?? 0);
+      .run(
+        id,
+        input.projectId,
+        input.role,
+        input.name,
+        input.focus ?? '',
+        nowIso(),
+        input.position ?? 0,
+        input.staffId ?? null,
+      );
     return this.getAgent(id)!;
+  }
+
+  /** Every project agent that is this Staff member. */
+  listStaffAgents(staffId: string): Agent[] {
+    return (this.db.prepare('SELECT * FROM agents WHERE staff_id = ?').all(staffId) as Row[]).map(toAgent);
+  }
+
+  /** Keeps a member's project agents in step with their Staff profile. */
+  syncStaffAgents(staffId: string, patch: { name: string; role: AgentRole }): void {
+    this.db
+      .prepare('UPDATE agents SET name = ?, role = ? WHERE staff_id = ?')
+      .run(patch.name, patch.role, staffId);
   }
 
   getAgent(id: string): Agent | null {
@@ -390,7 +444,8 @@ export class Store {
       this.db
         .prepare(
           `SELECT * FROM agents WHERE project_id = ? ORDER BY
-           CASE role WHEN 'planner' THEN 0 WHEN 'developer' THEN 1 WHEN 'qa' THEN 2 ELSE 3 END, position`,
+           CASE role WHEN 'planner' THEN 0 WHEN 'developer' THEN 1 WHEN 'qa' THEN 2 ELSE 3 END,
+           staff_id IS NULL, position, rowid`,
         )
         .all(projectId) as Row[]
     ).map(toAgent);
@@ -635,7 +690,7 @@ export class Store {
       .run(id);
   }
 
-  /* ---------------- runs & costs ---------------- */
+  /* ---------------- runs ---------------- */
 
   startRun(input: Pick<Run, 'projectId' | 'agentId' | 'taskId' | 'role' | 'provider' | 'model'>): Run {
     const id = newId('run');
@@ -657,17 +712,11 @@ export class Store {
     return this.getRun(id)!;
   }
 
-  finishRun(
-    id: string,
-    result: Pick<Run, 'status' | 'costUsd' | 'inputTokens' | 'outputTokens' | 'summary'>,
-  ): Run {
+  finishRun(id: string, result: Pick<Run, 'status' | 'inputTokens' | 'outputTokens' | 'summary'>): Run {
     this.db
-      .prepare(
-        `UPDATE runs SET status=?, cost_usd=?, input_tokens=?, output_tokens=?, summary=?, ended_at=? WHERE id=?`,
-      )
+      .prepare(`UPDATE runs SET status=?, input_tokens=?, output_tokens=?, summary=?, ended_at=? WHERE id=?`)
       .run(
         result.status,
-        result.costUsd,
         result.inputTokens,
         result.outputTokens,
         result.summary.slice(0, 4000),
@@ -695,21 +744,6 @@ export class Store {
     return this.db
       .prepare(`UPDATE runs SET status='cancelled', ended_at=? WHERE status='running'`)
       .run(nowIso()).changes;
-  }
-
-  spendSince(sinceIso: string, projectId?: string): number {
-    const r = (
-      projectId
-        ? this.db
-            .prepare(
-              'SELECT COALESCE(SUM(cost_usd), 0) AS s FROM runs WHERE project_id = ? AND started_at >= ?',
-            )
-            .get(projectId, sinceIso)
-        : this.db
-            .prepare('SELECT COALESCE(SUM(cost_usd), 0) AS s FROM runs WHERE started_at >= ?')
-            .get(sinceIso)
-    ) as { s: number };
-    return Math.round(r.s * 100) / 100;
   }
 
   /* ---------------- events ---------------- */
@@ -777,6 +811,171 @@ export class Store {
     return this.getSettings();
   }
 
+  /* ---------------- connections ---------------- */
+
+  listConnections(): Connection[] {
+    return (this.db.prepare('SELECT * FROM connections ORDER BY created_at').all() as Row[]).map(
+      toConnection,
+    );
+  }
+
+  getConnection(id: string): Connection | null {
+    const r = this.db.prepare('SELECT * FROM connections WHERE id = ?').get(id) as Row | undefined;
+    return r ? toConnection(r) : null;
+  }
+
+  /** The encrypted key; decrypt with Secrets. */
+  getConnectionKey(id: string): string {
+    const r = this.db.prepare('SELECT api_key_enc FROM connections WHERE id = ?').get(id) as
+      { api_key_enc: string } | undefined;
+    return r?.api_key_enc ?? '';
+  }
+
+  createConnection(input: {
+    name: string;
+    kind: ConnectionKind;
+    baseUrl: string;
+    apiKeyEnc: string;
+    keyHint: string;
+  }): Connection {
+    const id = newId('con');
+    const now = nowIso();
+    this.db
+      .prepare(
+        `INSERT INTO connections (id, name, kind, base_url, api_key_enc, key_hint, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(id, input.name, input.kind, input.baseUrl, input.apiKeyEnc, input.keyHint, now, now);
+    this.staffEvent(`Connection added: ${input.name}`);
+    return this.getConnection(id)!;
+  }
+
+  /** `apiKeyEnc` undefined keeps the stored key; '' removes it. */
+  updateConnection(
+    id: string,
+    patch: Partial<{
+      name: string;
+      kind: ConnectionKind;
+      baseUrl: string;
+      apiKeyEnc: string;
+      keyHint: string;
+    }>,
+  ): Connection {
+    const c = this.getConnection(id);
+    if (!c) throw new Error(`Connection ${id} not found`);
+    const keyEnc = patch.apiKeyEnc ?? this.getConnectionKey(id);
+    const hint = patch.apiKeyEnc !== undefined ? (patch.keyHint ?? '') : c.keyHint;
+    this.db
+      .prepare(
+        'UPDATE connections SET name=?, kind=?, base_url=?, api_key_enc=?, key_hint=?, updated_at=? WHERE id=?',
+      )
+      .run(
+        patch.name ?? c.name,
+        patch.kind ?? c.kind,
+        patch.baseUrl ?? c.baseUrl,
+        keyEnc,
+        hint,
+        nowIso(),
+        id,
+      );
+    this.staffEvent(`Connection updated: ${patch.name ?? c.name}`);
+    return this.getConnection(id)!;
+  }
+
+  deleteConnection(id: string): void {
+    const c = this.getConnection(id);
+    this.db.prepare('DELETE FROM connections WHERE id = ?').run(id);
+    if (c) this.staffEvent(`Connection removed: ${c.name}`);
+  }
+
+  /* ---------------- staff ---------------- */
+
+  private staffProjectIds(): Map<string, string[]> {
+    const rows = this.db
+      .prepare('SELECT staff_id, project_id FROM agents WHERE staff_id IS NOT NULL ORDER BY rowid')
+      .all() as { staff_id: string; project_id: string }[];
+    const map = new Map<string, string[]>();
+    for (const r of rows) map.set(r.staff_id, [...(map.get(r.staff_id) ?? []), r.project_id]);
+    return map;
+  }
+
+  listStaff(): StaffMember[] {
+    const projects = this.staffProjectIds();
+    return (
+      this.db
+        .prepare(
+          `SELECT * FROM staff ORDER BY
+           CASE role WHEN 'planner' THEN 0 WHEN 'developer' THEN 1 WHEN 'qa' THEN 2 ELSE 3 END, created_at`,
+        )
+        .all() as Row[]
+    ).map((r) => toStaff(r, projects.get(r.id as string) ?? []));
+  }
+
+  getStaff(id: string): StaffMember | null {
+    const r = this.db.prepare('SELECT * FROM staff WHERE id = ?').get(id) as Row | undefined;
+    return r ? toStaff(r, this.staffProjectIds().get(id) ?? []) : null;
+  }
+
+  createStaff(input: StaffMemberInput): StaffMember {
+    const id = newId('stf');
+    const now = nowIso();
+    this.db
+      .prepare(
+        `INSERT INTO staff (id, name, role, title, engine, connection_id, model, effort, instructions, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        id,
+        input.name,
+        input.role,
+        input.title,
+        input.engine,
+        input.connectionId,
+        input.model,
+        input.effort ?? null,
+        input.instructions,
+        now,
+        now,
+      );
+    this.staffEvent(`New staff member: ${input.name}`);
+    return this.getStaff(id)!;
+  }
+
+  updateStaff(id: string, input: StaffMemberInput): StaffMember {
+    this.db
+      .prepare(
+        `UPDATE staff SET name=?, role=?, title=?, engine=?, connection_id=?, model=?, effort=?, instructions=?,
+         updated_at=? WHERE id=?`,
+      )
+      .run(
+        input.name,
+        input.role,
+        input.title,
+        input.engine,
+        input.connectionId,
+        input.model,
+        input.effort ?? null,
+        input.instructions,
+        nowIso(),
+        id,
+      );
+    this.syncStaffAgents(id, input);
+    this.staffEvent(`Staff member updated: ${input.name}`);
+    return this.getStaff(id)!;
+  }
+
+  /** Also removes the member from every project (their agent rows cascade). */
+  deleteStaff(id: string): void {
+    const s = this.getStaff(id);
+    this.db.prepare('DELETE FROM staff WHERE id = ?').run(id);
+    if (s) this.staffEvent(`Staff member removed: ${s.name}`);
+  }
+
+  /** App-wide event so open pages refresh their Staff and team views. */
+  private staffEvent(message: string) {
+    this.addEvent({ type: 'staff.updated', message });
+  }
+
   /* ---------------- stats ---------------- */
 
   projectStats(projectId: string, now: Date = new Date()): ProjectStats {
@@ -813,7 +1012,6 @@ export class Store {
       tasksTotal: tasks.length,
       tasksDone: tasks.filter((t) => t.status === 'done').length,
       shippedThisWeek,
-      spendThisWeekUsd: this.spendSince(week, projectId),
       currentMilestone,
     };
   }

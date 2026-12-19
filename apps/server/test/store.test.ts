@@ -1,5 +1,9 @@
+import Database from 'better-sqlite3';
 import { describe, expect, it } from 'vitest';
 import { testContext } from './helpers';
+import { migrate } from '../src/db/database';
+import { migrations } from '../src/db/migrations';
+import { Store } from '../src/db/store';
 import { ensureTeam } from '../src/services/team';
 
 describe('Store', () => {
@@ -44,7 +48,7 @@ describe('Store', () => {
     expect(store.getTask(t1.id)!.timeline.map((e) => e.stage)).toEqual(['Planned', 'Merged']);
   });
 
-  it('sums run costs for the week', () => {
+  it('records run tokens', () => {
     const { store } = testContext();
     const p = store.createProject({ name: 'X', brief: 'b', repo: 'a/b' });
     ensureTeam(store, p);
@@ -57,8 +61,28 @@ describe('Store', () => {
       provider: 'mock',
       model: '',
     });
-    store.finishRun(r.id, { status: 'ok', costUsd: 1.234, inputTokens: 10, outputTokens: 5, summary: 'ok' });
-    expect(store.spendSince('2000-01-01', p.id)).toBe(1.23);
+    store.finishRun(r.id, { status: 'ok', inputTokens: 10, outputTokens: 5, summary: 'ok' });
+    expect(store.getRun(r.id)).toMatchObject({ status: 'ok', inputTokens: 10, outputTokens: 5 });
+    expect(store.getRun(r.id)).not.toHaveProperty('costUsd');
+  });
+
+  it('drops run costs and the weekly budget from older databases', () => {
+    const db = new Database(':memory:');
+    db.pragma('foreign_keys = ON');
+    const before = migrations.length - 1;
+    for (const migration of migrations.slice(0, before)) db.exec(migration);
+    db.pragma(`user_version = ${before}`);
+    db.prepare(
+      `INSERT INTO projects (id, name, brief, repo, settings, brief_updated_at, created_at, updated_at)
+       VALUES ('old', 'Old', 'b', 'me/old', '{"weeklyBudgetUsd":120,"testCommand":"npm test"}', '2026-01-01', '2026-01-01', '2026-01-01')`,
+    ).run();
+    migrate(db);
+    const store = new Store(db);
+    expect(store.getProject('old')!.settings).not.toHaveProperty('weeklyBudgetUsd');
+    expect(store.getProject('old')!.settings.testCommand).toBe('npm test');
+    const columns = db.prepare('PRAGMA table_info(runs)').all() as { name: string }[];
+    expect(columns.map((c) => c.name)).not.toContain('cost_usd');
+    db.close();
   });
 
   it('publishes events on the bus', () => {

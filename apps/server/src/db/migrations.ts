@@ -136,4 +136,37 @@ export const migrations: string[] = [
    ALTER TABLE tasks ADD COLUMN awaiting_ci_since TEXT;`,
   `ALTER TABLE tasks ADD COLUMN conflict_rounds INTEGER NOT NULL DEFAULT 0;`,
   `ALTER TABLE tasks ADD COLUMN qa_head TEXT;`,
+  `
+  CREATE TABLE connections (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    base_url TEXT NOT NULL,
+    api_key_enc TEXT NOT NULL DEFAULT '',
+    key_hint TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE TABLE staff (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    role TEXT NOT NULL,
+    title TEXT NOT NULL DEFAULT '',
+    engine TEXT NOT NULL,
+    connection_id TEXT REFERENCES connections(id) ON DELETE RESTRICT,
+    model TEXT NOT NULL DEFAULT '',
+    effort TEXT,
+    instructions TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+  ALTER TABLE agents ADD COLUMN staff_id TEXT REFERENCES staff(id) ON DELETE CASCADE;
+  CREATE UNIQUE INDEX agents_staff ON agents(project_id, staff_id) WHERE staff_id IS NOT NULL;
+  `,
+  `
+  ALTER TABLE runs DROP COLUMN cost_usd;
+  UPDATE projects SET settings = json_remove(settings, '$.weeklyBudgetUsd');
+  `,
 ];

@@ -6,3 +6,4 @@ export * from './terminal';
 export * from './repo';
 export * from './models';
 export * from './task-limits';
+export * from './staff';

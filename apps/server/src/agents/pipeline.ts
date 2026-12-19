@@ -14,7 +14,7 @@ import {
   qaPrompt,
   reviewerPrompt,
 } from './prompts';
-import { BudgetExceededError, type AgentRunner } from './runner';
+import type { AgentRunner } from './runner';
 import type { Workspace } from './workspace';
 import { qaRework } from '../workflow/rework';
 
@@ -441,15 +441,6 @@ export class Pipeline {
     if (this.store.getTask(task.id)!.status === 'cancelled') return;
     if (cancelled) {
       await this.tracker.setStatus(task.id, back);
-      return;
-    }
-    if (e instanceof BudgetExceededError) {
-      await this.tracker.setStatus(task.id, back);
-      this.store.addEvent({
-        projectId: project.id,
-        type: 'budget.reached',
-        message: `${msg}; agents stop starting new work`,
-      });
       return;
     }
     const n = (this.failures.get(key) ?? 0) + 1;

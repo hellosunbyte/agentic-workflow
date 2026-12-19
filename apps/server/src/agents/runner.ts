@@ -1,12 +1,33 @@
-import { startOfWeek, type Agent, type ProviderChoice, type Project } from '@control-room/shared';
+import type { Agent, ProviderChoice, Project } from '@control-room/shared';
 import type { Config } from '../config';
 import type { Store } from '../db/store';
-import type { AgentRunResult, ProviderRegistry } from '../providers';
+import { Secrets } from '../lib/secrets';
+import type { AgentRunRequest, AgentRunResult, ProviderRegistry } from '../providers';
 
-export class BudgetExceededError extends Error {}
+/** How one agent's turn runs: provider and model, plus a Staff member's account and instructions. */
+export interface RunSetup {
+  choice: ProviderChoice;
+  connection?: AgentRunRequest['connection'];
+  /** The member's Markdown instructions ('' for auto agents). */
+  instructions: string;
+}
+
+/** Appends a member's own instructions after the role's; the role's output format still rules. */
+export function withMemberInstructions(systemPrompt: string, name: string, instructions: string): string {
+  const text = instructions.trim();
+  if (!text) return systemPrompt;
+  return `${systemPrompt}
+
+## Your instructions as ${name}
+
+These come from your Staff profile. Follow them together with the role instructions above. Where they
+conflict, the role instructions and any required output format win.
+
+${text}`;
+}
 
 /**
- * Runs one agent turn through its provider: records the run and its cost, keeps the
+ * Runs one agent turn through its provider: records the run and its tokens, keeps the
  * agent's activity line fresh, and makes runs cancellable (pause, shutdown).
  */
 export class AgentRunner {
@@ -18,6 +39,7 @@ export class AgentRunner {
     private store: Store,
     private providers: ProviderRegistry,
     private config: Config,
+    private secrets = new Secrets({ secretsKey: config.SECRETS_KEY, keyFile: config.secretKeyFile }),
   ) {}
 
   providerFor(project: Project, role: Agent['role']): ProviderChoice {
@@ -25,9 +47,37 @@ export class AgentRunner {
     return override ? { provider: override } : project.settings.providers[role];
   }
 
-  remainingBudget(project: Project): number {
-    const spent = this.store.spendSince(startOfWeek().toISOString(), project.id);
-    return Math.max(0, project.settings.weeklyBudgetUsd - spent);
+  /**
+   * Staff members run on their own engine, model and connection; auto agents use the project's
+   * choice for their role. AGENT_PROVIDER_OVERRIDE still wins over both.
+   */
+  setupFor(project: Project, agent: Agent): RunSetup {
+    const member = agent.staffId ? this.store.getStaff(agent.staffId) : null;
+    if (!member || this.config.AGENT_PROVIDER_OVERRIDE)
+      return { choice: this.providerFor(project, agent.role), instructions: member?.instructions ?? '' };
+
+    const choice: ProviderChoice = {
+      provider: member.engine,
+      ...(member.model ? { model: member.model } : {}),
+      ...(member.effort ? { effort: member.effort } : {}),
+    };
+    let connection: RunSetup['connection'];
+    if (member.connectionId) {
+      const c = this.store.getConnection(member.connectionId);
+      if (!c) throw new Error(`${member.name}'s connection no longer exists; pick another one in Staff`);
+      let apiKey: string;
+      try {
+        apiKey = this.secrets.decrypt(this.store.getConnectionKey(c.id));
+      } catch {
+        throw new Error(
+          `The API key for ${c.name} can't be read (secret key changed?); enter it again in Staff`,
+        );
+      }
+      connection = { kind: c.kind, baseUrl: c.baseUrl, apiKey };
+    } else if (member.engine === 'api') {
+      throw new Error(`${member.name} has no connection; pick one in Staff`);
+    }
+    return { choice, connection, instructions: member.instructions };
   }
 
   isBusy(agentId: string) {
@@ -93,11 +143,9 @@ export class AgentRunner {
   ): Promise<AgentRunResult> {
     this.signal(agent.id)?.throwIfAborted();
     const project = this.store.getProject(agent.projectId)!;
-    const remaining = this.remainingBudget(project);
-    if (remaining <= 0)
-      throw new BudgetExceededError(`Weekly budget of $${project.settings.weeklyBudgetUsd} reached`);
 
-    const choice = this.providerFor(project, agent.role);
+    const setup = this.setupFor(project, agent);
+    const { choice } = setup;
     const provider = this.providers(choice.provider);
     const run = this.store.startRun({
       projectId: project.id,
@@ -127,14 +175,14 @@ export class AgentRunner {
     try {
       const result = await provider.run({
         role: agent.role,
-        systemPrompt: input.systemPrompt,
+        systemPrompt: withMemberInstructions(input.systemPrompt, agent.name, setup.instructions),
         prompt: input.prompt,
         cwd: input.cwd,
         model: choice.model,
         effort: choice.effort,
         access: input.access,
+        ...(setup.connection ? { connection: setup.connection } : {}),
         signal: controller.signal,
-        maxBudgetUsd: remaining,
         onProgress: (line) => {
           if (controller.signal.aborted || this.active.get(agent.id) !== controller) return;
           // Keep the canvas fresh without flooding the event log.
@@ -152,24 +200,20 @@ export class AgentRunner {
       });
       if (controller.signal.aborted) {
         throw Object.assign(new DOMException('Agent run cancelled', 'AbortError'), {
-          costUsd: result.costUsd,
           inputTokens: result.inputTokens,
           outputTokens: result.outputTokens,
         });
       }
       this.store.finishRun(run.id, {
         status: 'ok',
-        costUsd: result.costUsd,
         inputTokens: result.inputTokens,
         outputTokens: result.outputTokens,
         summary: result.text,
       });
       return result;
     } catch (e) {
-      const cost = Number((e as { costUsd?: number }).costUsd ?? 0) || 0;
       this.store.finishRun(run.id, {
         status: controller.signal.aborted && !timedOut ? 'cancelled' : 'error',
-        costUsd: cost,
         inputTokens: Number((e as { inputTokens?: number }).inputTokens ?? 0) || 0,
         outputTokens: Number((e as { outputTokens?: number }).outputTokens ?? 0) || 0,
         summary: timedOut

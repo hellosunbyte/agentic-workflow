@@ -1,14 +1,14 @@
-import { startOfWeek, type Agent, type Project, type Task } from '@control-room/shared';
+import type { Agent, Project, Task } from '@control-room/shared';
 import type { Pipeline } from '../agents/pipeline';
 import type { AgentRunner } from '../agents/runner';
 import type { Store } from '../db/store';
+import { ensureTeam } from '../services/team';
 import type { MergeGate } from './merge-gate';
 
 /**
  * The server loop. Every few seconds, for each running project it:
  *  - hands unblocked `ready` tasks to free developers (up to max concurrency),
  *  - gives the oldest PR in QA to the QA agent and the oldest in review to the reviewer,
- *  - stops starting work once the weekly budget is spent,
  *  - marks the project done when every task is done.
  * Pausing a project lets running turns finish and starts nothing new.
  */
@@ -16,10 +16,10 @@ export class Dispatcher {
   private timer: NodeJS.Timeout | null = null;
   private ticking = false;
   private busy = new Map<string, Promise<void>>();
+  /** Task id → the agent working on it, so two agents never take the same task. */
   private busyTasks = new Map<string, string>();
   private suspended = new Set<string>();
   private dispatching = new Map<string, Promise<void>>();
-  private budgetWarned = new Set<string>();
 
   constructor(
     private store: Store,
@@ -125,9 +125,8 @@ export class Dispatcher {
     }
   }
 
-  isBusy(agentId: string) {
-    return this.busy.has(agentId);
-  }
+  /** True while the dispatcher or the runner has work in hand for this agent. */
+  isBusy = (agentId: string) => this.busy.has(agentId) || this.runner.isBusy(agentId);
 
   async cancelTask(taskId: string) {
     const agentId = this.busyTasks.get(taskId);
@@ -155,9 +154,24 @@ export class Dispatcher {
       .finally(() => {
         this.busy.delete(agent.id);
         this.busyTasks.delete(task.id);
+        if (!agent.staffId) this.retireReplaced(agent.projectId);
         this.kick();
       });
     this.busy.set(agent.id, p);
+  }
+
+  /** Auto agents in roles Staff now fill leave the team once they are free (after a task or planner turn). */
+  retireReplaced(projectId: string) {
+    const project = this.store.getProject(projectId);
+    if (!project) return;
+    const agents = this.store.listAgents(projectId);
+    const staffed = new Set(agents.filter((a) => a.staffId).map((a) => a.role));
+    if (!agents.some((a) => !a.staffId && staffed.has(a.role))) return;
+    try {
+      ensureTeam(this.store, project, this.isBusy);
+    } catch (e) {
+      console.error(`team ${project.id}:`, e);
+    }
   }
 
   async dispatch(project: Project) {
@@ -177,12 +191,15 @@ export class Dispatcher {
     if (this.suspended.has(project.id) || !this.store.getProject(project.id)?.running) return;
 
     const tasks = this.store.listTasks(project.id);
-    const agents = this.store.listAgents(project.id);
+    const all = this.store.listAgents(project.id);
+    // In a role Staff fill, auto agents finish what they hold but take nothing new.
+    const staffed = new Set(all.filter((a) => a.staffId).map((a) => a.role));
+    const agents = all.filter((a) => a.staffId || !staffed.has(a.role));
     const live = tasks.filter((t) => t.status !== 'draft' && t.status !== 'cancelled');
     if (
       tasks.length &&
       tasks.every((t) => t.status === 'done' || t.status === 'cancelled') &&
-      !agents.some((a) => this.busy.has(a.id))
+      !all.some((a) => this.busy.has(a.id))
     ) {
       this.store.updateProject(project.id, { status: 'done', running: false });
       this.store.addEvent({
@@ -193,26 +210,15 @@ export class Dispatcher {
       return;
     }
 
-    if (this.runner.remainingBudget(project) <= 0) {
-      const key = `${project.id}:${startOfWeek().toISOString()}`;
-      if (!this.budgetWarned.has(key)) {
-        this.budgetWarned.add(key);
-        this.store.addEvent({
-          projectId: project.id,
-          type: 'budget.reached',
-          message: `Weekly budget of $${project.settings.weeklyBudgetUsd} reached; no new work starts until next week or you raise it`,
-        });
-      }
-      return;
-    }
-
     const free = (a: Agent) => !this.busy.has(a.id) && a.status !== 'error';
     const byId = new Map(tasks.map((t) => [t.id, t]));
     const msPos = new Map(this.store.listMilestones(project.id).map((m) => [m.id, m.position]));
 
     // Developers
     const devs = agents.filter((a) => a.role === 'developer');
-    let slots = project.settings.maxConcurrency - devs.filter((d) => this.busy.has(d.id)).length;
+    // Count every busy developer, including auto ones finishing after Staff took over the role.
+    const busyDevs = all.filter((a) => a.role === 'developer' && this.busy.has(a.id)).length;
+    let slots = project.settings.maxConcurrency - busyDevs;
     const freeDevs = devs.filter(free);
     const ready = tasks
       .filter(
@@ -241,17 +247,22 @@ export class Dispatcher {
       this.launch(dev, task, () => this.pipeline.develop(dev, task));
     }
 
-    // QA and review: one PR at a time each, oldest first.
-    const oldest = (status: Task['status']) =>
+    // QA and review: one PR per agent, oldest first. A team can have several of each from Staff.
+    const queue = (status: Task['status']) =>
       tasks
         .filter((t) => t.status === status && !t.approvedReview && !this.busyTasks.has(t.id))
-        .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))[0];
-    const qa = agents.find((a) => a.role === 'qa');
-    const qaTask = oldest('qa');
-    if (qa && qaTask && free(qa)) this.launch(qa, qaTask, () => this.pipeline.test(qa, qaTask));
-    const reviewer = agents.find((a) => a.role === 'reviewer');
-    const reviewTask = oldest('review');
-    if (reviewer && reviewTask && free(reviewer))
-      this.launch(reviewer, reviewTask, () => this.pipeline.review(reviewer, reviewTask));
+        .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt));
+    const qaQueue = queue('qa');
+    for (const qa of agents.filter((a) => a.role === 'qa' && free(a))) {
+      const task = qaQueue.shift();
+      if (!task) break;
+      this.launch(qa, task, () => this.pipeline.test(qa, task));
+    }
+    const reviewQueue = queue('review');
+    for (const reviewer of agents.filter((a) => a.role === 'reviewer' && free(a))) {
+      const task = reviewQueue.shift();
+      if (!task) break;
+      this.launch(reviewer, task, () => this.pipeline.review(reviewer, task));
+    }
   }
 }

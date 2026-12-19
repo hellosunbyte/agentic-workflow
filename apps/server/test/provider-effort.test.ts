@@ -59,9 +59,7 @@ describe('Provider thinking effort', () => {
       },
     });
     ensureTeam(ctx.store, project);
-    const run = vi
-      .fn()
-      .mockResolvedValue({ text: 'Done', costUsd: 0, inputTokens: 0, outputTokens: 0, costEstimated: false });
+    const run = vi.fn().mockResolvedValue({ text: 'Done', inputTokens: 0, outputTokens: 0 });
     const runner = new AgentRunner(ctx.store, () => ({ id: 'claude', run }), ctx.config);
     const agent = ctx.store.listAgents(project.id).find((item) => item.role === 'reviewer')!;
     await runner.run(agent, {

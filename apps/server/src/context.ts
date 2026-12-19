@@ -1,6 +1,7 @@
 import type { Config } from './config';
 import type { Store } from './db/store';
 import type { Bus } from './lib/bus';
+import { Secrets } from './lib/secrets';
 
 /**
  * Hooks the workflow engine registers so routes can trigger work without
@@ -20,6 +21,8 @@ export interface EngineHooks {
   isProjectDeleting?(projectId: string): boolean;
   sendTestMessage?(): Promise<void>;
   telegramEnabled?(): boolean;
+  /** Whether the engine has work in hand for an agent, which its database status may not show yet. */
+  isAgentBusy?(agentId: string): boolean;
 }
 
 export interface AppContext {
@@ -27,4 +30,11 @@ export interface AppContext {
   store: Store;
   bus: Bus;
   hooks: EngineHooks;
+  /** Encrypts Staff API keys; defaults to one built from config. */
+  secrets?: Secrets;
+}
+
+export function secretsFor(ctx: AppContext): Secrets {
+  ctx.secrets ??= new Secrets({ secretsKey: ctx.config.SECRETS_KEY, keyFile: ctx.config.secretKeyFile });
+  return ctx.secrets;
 }

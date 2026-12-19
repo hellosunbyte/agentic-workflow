@@ -3,6 +3,7 @@ import type { EngineHooks } from './context';
 import type { Store } from './db/store';
 import { createGitHub, Tracker, type GitHubClient } from './github';
 import { createProviders, type ProviderRegistry } from './providers';
+import type { Secrets } from './lib/secrets';
 import { AgentRunner } from './agents/runner';
 import { Planner } from './agents/planner';
 import { Workspace } from './agents/workspace';
@@ -15,13 +16,13 @@ import { DecisionHandler } from './workflow/decision-handler';
 export function createEngine(
   config: Config,
   store: Store,
-  deps: { github?: GitHubClient; providers?: ProviderRegistry } = {},
+  deps: { github?: GitHubClient; providers?: ProviderRegistry; secrets?: Secrets } = {},
 ) {
   const github = deps.github ?? createGitHub(config);
   const providers = deps.providers ?? createProviders();
   const tracker = new Tracker(store, github);
   const workspace = new Workspace(config.dataDir, github);
-  const runner = new AgentRunner(store, providers, config);
+  const runner = new AgentRunner(store, providers, config, deps.secrets);
   const planner = new Planner(store, runner, workspace, tracker);
   const pipeline = new Pipeline(store, runner, workspace, tracker, github);
   const gate = new MergeGate(store, github, tracker, config.CI_WAIT_TIMEOUT_MS);
@@ -46,10 +47,20 @@ export function createEngine(
     return pending;
   };
 
+  /** A planner turn; afterwards an auto planner that Staff replaced meanwhile leaves the team. */
+  const plannerTurn = (projectId: string, turn: () => Promise<void>) =>
+    track(projectId, async () => {
+      try {
+        await turn();
+      } finally {
+        dispatcher.retireReplaced(projectId);
+      }
+    });
+
   const hooks: EngineHooks = {
-    generatePlan: (projectId) => track(projectId, () => planner.generate(projectId)),
-    discussPlan: (projectId) => track(projectId, () => planner.discuss(projectId)),
-    replyToPlan: (projectId) => track(projectId, () => planner.reply(projectId)),
+    generatePlan: (projectId) => plannerTurn(projectId, () => planner.generate(projectId)),
+    discussPlan: (projectId) => plannerTurn(projectId, () => planner.discuss(projectId)),
+    replyToPlan: (projectId) => plannerTurn(projectId, () => planner.reply(projectId)),
     approvePlan: (projectId) =>
       track(projectId, async () => {
         await planner.approve(projectId);
@@ -64,6 +75,7 @@ export function createEngine(
     createIssueForTask: (taskId) =>
       track(store.getTask(taskId)!.projectId, () => tracker.publishTask(taskId)),
     isProjectDeleting: (projectId) => deleting.has(projectId),
+    isAgentBusy: (agentId) => dispatcher.isBusy(agentId),
     deleteProject: async (projectId) => {
       deleting.add(projectId);
       store.updateProject(projectId, { running: false });
@@ -83,11 +95,10 @@ export function createEngine(
       }
     },
     stopPlanner: async (projectId) => {
-      const agent = store.listAgents(projectId).find((a) => a.role === 'planner');
-      if (agent) {
-        runner.cancel(agent.id);
-        await runner.wait(agent.id);
-      }
+      // There can briefly be two planners (an auto one finishing after Staff took over): stop both.
+      const planners = store.listAgents(projectId).filter((a) => a.role === 'planner');
+      for (const a of planners) runner.cancel(a.id);
+      await Promise.all(planners.map((a) => runner.wait(a.id)));
     },
     cancelTask: (taskId) =>
       track(store.getTask(taskId)!.projectId, async () => {

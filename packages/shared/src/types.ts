@@ -2,14 +2,19 @@
  * Domain types shared by the server and the web app.
  *
  * GitHub is the source of truth for work (issues, labels, branches, PRs); the app keeps
- * its own state in SQLite (projects, agents, runs, decisions, costs, event log) and
+ * its own state in SQLite (projects, agents, runs, decisions, event log) and
  * mirrors issue/PR numbers onto tasks.
  */
 
+import type { StaffMember } from './staff';
+
 export type AgentRole = 'planner' | 'developer' | 'qa' | 'reviewer';
 
-/** Model providers using the server machine's login, plus a mock for demos and tests. */
-export type ProviderId = 'claude' | 'codex' | 'gemini' | 'mock';
+/**
+ * Model providers: the coding CLIs using the server machine's login (or a Staff member's key),
+ * `api` for Control Room's built-in agent over an OpenAI-compatible API, and a mock for demos and tests.
+ */
+export type ProviderId = 'claude' | 'codex' | 'gemini' | 'api' | 'mock';
 export type ThinkingEffort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
 export interface ProviderChoice {
@@ -52,8 +57,6 @@ export interface ProjectSettings {
   maxConcurrency: number;
   /** Number of developer agents on the team. */
   developerCount: number;
-  /** Weekly spend cap in USD; the dispatcher starts no new work once it is reached. */
-  weeklyBudgetUsd: number;
   /** Command QA runs in the PR worktree, e.g. `npm test` or `npx playwright test`. Empty = agent-only QA. */
   testCommand: string;
   /** Command run once in a fresh worktree before coding/testing, e.g. `npm ci`. */
@@ -91,6 +94,8 @@ export interface Agent {
   /** Short present-tense description of the current activity. */
   activity: string;
   statusSince: string;
+  /** The Staff member this agent is, or null for an auto-created team member. */
+  staffId: string | null;
 }
 
 /**
@@ -214,7 +219,6 @@ export interface Run {
   provider: ProviderId;
   model: string;
   status: 'running' | 'ok' | 'error' | 'cancelled';
-  costUsd: number;
   inputTokens: number;
   outputTokens: number;
   summary: string;
@@ -238,7 +242,6 @@ export interface ProjectStats {
   tasksTotal: number;
   tasksDone: number;
   shippedThisWeek: number;
-  spendThisWeekUsd: number;
   currentMilestone: { title: string; position: number; total: number; percent: number } | null;
 }
 
@@ -254,13 +257,13 @@ export interface ProjectDetail {
   tasks: Task[];
   decisions: Decision[];
   events: AppEvent[];
+  /** Staff members on this project's team. */
+  staff?: StaffMember[];
 }
 
 export interface Overview {
   decisionsOpen: number;
   agentsWorking: number;
-  spendThisWeekUsd: number;
-  budgetThisWeekUsd: number;
 }
 
 export interface AppSettings {

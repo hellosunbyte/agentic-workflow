@@ -8,6 +8,8 @@ import { DecisionsPage } from './pages/Decisions';
 import { NewProjectPage } from './pages/NewProject';
 import { ProjectsPage } from './pages/Projects';
 import { SettingsPage } from './pages/Settings';
+import { StaffPage } from './pages/Staff';
+import { ConnectionsPage } from './pages/Connections';
 import { TasksPage } from './pages/Tasks';
 import { ProjectSettingsPage } from './pages/ProjectSettings';
 import { LiveProvider } from './lib/live';
@@ -21,6 +23,9 @@ export const routes: RouteObject[] = [
       { path: 'new', element: <NewProjectPage /> },
       { path: 'decisions', element: <DecisionsPage /> },
       { path: 'settings', element: <SettingsPage /> },
+      { path: 'staff', element: <Navigate to="/staff/members" replace /> },
+      { path: 'staff/members', element: <StaffPage /> },
+      { path: 'staff/connections', element: <ConnectionsPage /> },
       {
         path: 'projects/:projectId',
         element: <ProjectLayout />,

@@ -11,7 +11,18 @@ function agent(
   status: Agent['status'] = 'idle',
   currentTaskId: string | null = null,
 ): Agent {
-  return { id, projectId: 'p', role, name, status, focus: '', currentTaskId, activity: '', statusSince: now };
+  return {
+    id,
+    projectId: 'p',
+    role,
+    name,
+    status,
+    focus: '',
+    currentTaskId,
+    activity: '',
+    statusSince: now,
+    staffId: null,
+  };
 }
 
 function task(id: string, status: Task['status'], extra: Partial<Task> = {}): Task {
@@ -65,7 +76,6 @@ function detail(): ProjectDetail {
       tasksTotal: 3,
       tasksDone: 0,
       shippedThisWeek: 0,
-      spendThisWeekUsd: 0,
       currentMilestone: null,
     },
     agents: [
