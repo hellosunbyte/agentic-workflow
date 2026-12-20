@@ -23,6 +23,7 @@ const ada: StaffMember = {
   connectionId: 'con1',
   model: 'z/model',
   instructions: '# Rules\n\n- Write **tests**',
+  githubAppId: null,
   projectIds: [],
   createdAt: now,
   updatedAt: now,
@@ -90,6 +91,36 @@ describe('Staff page', () => {
       body: { name: 'Grace', role: 'reviewer', engine: 'api', connectionId: 'con1', model: 'z/model' },
     });
     expect((writes[0]!.body as { instructions: string }).instructions).toContain('# How I review');
+  });
+});
+
+describe('GitHub identity of a member', () => {
+  it('only leaves to create an App once the member is saved', async () => {
+    mockApi();
+    render(<App initialPath="/staff/members?member=stf1" />);
+    expect(await screen.findByRole('link', { name: 'Create GitHub App' })).toBeInTheDocument();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), { target: { value: 'Ada L' } });
+    expect(screen.getByRole('button', { name: 'Create GitHub App' })).toBeDisabled();
+    expect(screen.getByText('Save your changes first.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /New member/ }));
+    expect(await screen.findByText(/Create the member first/)).toBeInTheDocument();
+  });
+
+  it('still edits members when GitHub Apps can’t be listed, keeping their App', async () => {
+    const writes = mockApi([{ ...ada, githubAppId: 'gha1' }]);
+    const working = globalThis.fetch;
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) =>
+      url === '/api/github-apps'
+        ? new Response(JSON.stringify({ error: 'Broken' }), { status: 500 })
+        : working(url, init),
+    );
+    render(<App initialPath="/staff/members?member=stf1" />);
+    expect(await screen.findByRole('heading', { name: 'Ada', level: 1 })).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('Couldn’t load GitHub Apps');
+    expect(screen.getByRole('combobox', { name: /Acts as/ })).toHaveValue('gha1');
+    fireEvent.click(screen.getByRole('button', { name: 'Save member' }));
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0]!.body).toMatchObject({ githubAppId: 'gha1' });
   });
 });
 

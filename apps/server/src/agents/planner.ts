@@ -288,7 +288,7 @@ export class Planner {
     this.store.updateProject(projectId, { status: 'publishing' });
     const planner = this.store.listAgents(projectId).find((a) => a.role === 'planner');
     try {
-      const count = await this.tracker.publishPlan(projectId);
+      const count = await this.tracker.publishPlan(projectId, planner);
       this.store.updateProject(projectId, { status: 'active', running: true });
       if (planner) this.store.updateAgent(planner.id, { activity: 'Plan approved; watching progress' });
       this.store.addEvent({

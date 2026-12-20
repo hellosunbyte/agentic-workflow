@@ -6,6 +6,7 @@ import { Secrets } from './lib/secrets';
 import { buildApp } from './app';
 import type { AppContext } from './context';
 import { createEngine } from './engine';
+import { GitHubApps } from './github';
 import { seedDemo } from './seed';
 import { TelegramNotifier } from './services/telegram';
 
@@ -15,11 +16,12 @@ const store = new Store(openDatabase(config.dbPath), bus);
 store.cancelStaleRuns();
 
 const secrets = new Secrets({ secretsKey: config.SECRETS_KEY, keyFile: config.secretKeyFile });
-const engine = createEngine(config, store, { secrets });
+const githubApps = new GitHubApps(store, secrets, config.GITHUB_MODE === 'live');
+const engine = createEngine(config, store, { secrets, identities: githubApps });
 const telegram = new TelegramNotifier(store, bus, config, engine.hooks);
 engine.hooks.telegramEnabled = () => telegram.enabled();
 engine.hooks.sendTestMessage = () => telegram.send('Control Room is connected. Decisions will show up here.');
-const ctx: AppContext = { config, store, bus, hooks: engine.hooks, secrets };
+const ctx: AppContext = { config, store, bus, hooks: engine.hooks, secrets, githubApps };
 const app = await buildApp(ctx, { serveWeb: true });
 await app.listen({ port: config.PORT, host: config.HOST });
 engine.start();

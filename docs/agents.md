@@ -193,6 +193,45 @@ provider choice. A project has one planner; several developers, QA or reviewer m
 work (each QA and reviewer member takes a different PR). Members can't be removed from a project,
 have their role changed or be deleted while they are busy.
 
+### GitHub identities
+
+By default everything on GitHub comes from the account behind `GITHUB_TOKEN`. Connect a **GitHub
+App** to an agent and it acts as its own bot, e.g. `acme-reviewer[bot]`. Staff lists the default team
+(Atlas, Nova, Rio, Kai, Vera, Sage) with a **Default** tag, so they can be connected too; the same
+default agent has the same identity in every project. Several agents can share one App.
+
+**Staff → GitHub → Add GitHub App** either creates one (GitHub opens with the name and permissions
+filled in, then asks which repositories to install it on) or takes the App ID and private key of one
+you already have. **Test** checks the key, the installation and the permissions accepted there. If you
+change an App's permissions on GitHub, they only count once accepted on the installation.
+
+| Role      | What its bot does                                     | Permissions                                          |
+| --------- | ----------------------------------------------------- | ---------------------------------------------------- |
+| Planner   | Creates the issues of an approved plan                | Issues: write                                        |
+| Developer | Commits, pushes, opens PRs, comments                  | Contents, Issues, Pull requests and Workflows: write |
+| QA        | Comments its results on the PR                        | Contents: read; Pull requests: write                 |
+| Reviewer  | Approves the PR or requests changes, as a real review | Contents: read; Pull requests: write                 |
+
+- `GITHUB_TOKEN` is still needed: cloning, status labels, CI checks, merging and anything you do
+  yourself use it, as does every agent without an App.
+- GitHub refuses an approval from the account that opened the PR, so give the reviewer and the
+  developers different Apps. With the same one, the reviewer comments instead.
+- If branch protection requires approvals, GitHub counts only those from accounts with write access.
+  Give the reviewer's App **Contents: write** in its GitHub settings if its approval should count.
+- Commits carry the agent's name with the bot's address, so `git log` tells agents on one App apart.
+- If an App can't be used (say, not installed on the repository) or GitHub refuses what it tries, the
+  agent uses the shared account and the project's activity says why.
+- When Control Room merges a PR, it first dismisses any "changes requested" review its own bots left
+  there (say, you merge despite the review). Reviews by people are never dismissed.
+- Local folder projects and `GITHUB_MODE=fake` don't use Apps.
+
+Private keys are encrypted like API keys. For each action the server uses a token that lasts an hour
+and covers only the project's repository; like `GITHUB_TOKEN`, it goes to git for that one command and
+is never saved in the clone. This keeps keys and tokens out of agents' prompts, environment and
+working folders, but is not a hard barrier: agents' commands run as your user, so they could read the
+database and its encryption key (`secret.key` in `DATA_DIR`, or `SECRETS_KEY` in `.env`). See
+[Safety](#safety).
+
 ### The built-in agent
 
 Models behind a plain chat API have no coding agent of their own, so Control Room drives them

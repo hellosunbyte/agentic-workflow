@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { duration, type Agent, type DecisionOption, type Project, type Task } from '@control-room/shared';
 import type { Store } from '../db/store';
-import type { GitHubClient, Tracker } from '../github';
+import { actAs, type AgentIdentities, type GitHubClient, type Tracker } from '../github';
 import { runCommand } from '../lib/shell';
 import { developerSchema, parseOutput, qaSchema, reviewSchema, type ReviewOutput } from './output';
 import {
@@ -41,6 +41,7 @@ export class Pipeline {
     private workspace: Workspace,
     private tracker: Tracker,
     private github: GitHubClient,
+    private identities?: AgentIdentities,
   ) {}
 
   /* ------------------------------ developer ------------------------------ */
@@ -80,7 +81,11 @@ export class Pipeline {
       signal.throwIfAborted();
       dir = await this.workspace.worktree(project, branch, signal);
       signal.throwIfAborted();
-      if (task.prNumber && (await this.workspace.mergeBase(dir, project.baseBranch)) === 'conflict') {
+      const committer = task.prNumber ? (await this.identities?.for(agent, project))?.git : null;
+      if (
+        task.prNumber &&
+        (await this.workspace.mergeBase(dir, project.baseBranch, committer)) === 'conflict'
+      ) {
         task = this.store.updateTask(task.id, {
           notes: [
             ...task.notes,
@@ -101,12 +106,14 @@ export class Pipeline {
       });
       const out = parseOutput(developerSchema, result.text);
       signal.throwIfAborted();
+      const push = (message: string) =>
+        actAs(this.identities, agent, project, (bot) =>
+          this.workspace.commitAndPush(project, dir!, branch, message, signal, bot?.git),
+        );
 
       if (out.status === 'needs_decision') {
         // Keep the work so far, ask, and move on to other work.
-        await this.workspace
-          .commitAndPush(project, dir, branch, `WIP #${task.issueNumber}: ${task.title}`, signal)
-          .catch(() => false);
+        await push(`WIP #${task.issueNumber}: ${task.title}`).catch(() => false);
         signal.throwIfAborted();
         this.store.addTimeline(task.id, 'Coding', `${agent.name} paused: needs your decision`);
         await this.tracker.setStatus(task.id, 'waiting', { resumeStatus: 'ready' });
@@ -128,18 +135,14 @@ export class Pipeline {
         await this.tracker.comment(
           task.id,
           `**${agent.name} needs a decision:** ${out.question}\n\n${out.context}\n\n${out.options.map((o, i) => `${i + 1}. **${o.label}** — ${o.detail}`).join('\n')}`,
+          false,
+          agent,
         );
         this.free(agent);
         return;
       }
 
-      const pushed = await this.workspace.commitAndPush(
-        project,
-        dir,
-        branch,
-        `${task.title} (#${task.issueNumber})\n\n${out.summary}`.trim(),
-        signal,
-      );
+      const pushed = await push(`${task.title} (#${task.issueNumber})\n\n${out.summary}`.trim());
       signal.throwIfAborted();
       // A pushed WIP commit (from a needs_decision turn) is still new work for QA, so compare
       // against what QA last saw rather than relying on whether this turn pushed anything.
@@ -167,12 +170,15 @@ export class Pipeline {
         : await this.github.findPullRequest(project.repo, branch);
       signal.throwIfAborted();
       if (!pr) {
-        pr = await this.github.createPullRequest(project.repo, {
+        const input = {
           head: branch,
           base: project.baseBranch,
           title: task.title,
           body: `Closes #${task.issueNumber}\n\n${out.summary}\n\n---\n_Opened by ${agent.name} (Control Room)._`,
-        });
+        };
+        pr = await actAs(this.identities, agent, project, (bot) =>
+          (bot?.client ?? this.github).createPullRequest(project.repo, input),
+        );
         this.store.updateTask(task.id, { prNumber: pr.number, prUrl: pr.url });
         signal.throwIfAborted();
         this.store.addEvent({
@@ -183,7 +189,7 @@ export class Pipeline {
           message: `${agent.name} opened PR #${pr.number} ${task.title}`,
         });
       } else {
-        await this.tracker.comment(task.id, `**${agent.name}** pushed fixes:\n\n${out.summary}`, true);
+        await this.tracker.comment(task.id, `**${agent.name}** pushed fixes:\n\n${out.summary}`, true, agent);
         this.store.addEvent({
           projectId: project.id,
           agentId: agent.id,
@@ -267,6 +273,7 @@ export class Pipeline {
         task.id,
         `**QA (${agent.name}): ${pass ? 'passed' : 'failed'}**\n\n${out.report}${why.length && !pass ? `\n\n${why.join('\n')}` : ''}`,
         true,
+        agent,
       );
       signal.throwIfAborted();
       if (pass) {
@@ -333,10 +340,11 @@ export class Pipeline {
       });
       const out = parseOutput(reviewSchema, result.text);
       signal.throwIfAborted();
-      await this.tracker.comment(
+      await this.tracker.review(
         task.id,
+        agent,
+        out.verdict,
         `**Review (${agent.name}): ${out.verdict === 'approve' ? 'approved' : 'changes requested'}**\n\n${out.summary}${out.comments.length ? '\n\n' + out.comments.map((c) => `- ${c}`).join('\n') : ''}`,
-        true,
       );
       this.failures.delete(`review:${task.id}`);
       this.free(agent);

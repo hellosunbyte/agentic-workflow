@@ -30,5 +30,6 @@ function createRemote(config: Config): GitHubClient {
 export { FakeGitHub } from './fake';
 export { LocalGitHub } from './local';
 export { RoutingGitHub } from './routing';
+export { actAs, GitHubApps, type AgentIdentities, type Bot } from './apps';
 export { Tracker, issueBody } from './tracker';
 export type { GitHubClient, PrFile, IssueRef } from './types';

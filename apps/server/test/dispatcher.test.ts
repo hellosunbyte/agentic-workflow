@@ -91,7 +91,8 @@ describe('Dispatcher', () => {
     develop.mockRestore();
   });
 
-  it('runs the whole plan to done: code, QA, review, auto-merge', async () => {
+  // Many real git runs: close to the default 5 s when the whole suite runs in parallel.
+  it('runs the whole plan to done: code, QA, review, auto-merge', { timeout: 15_000 }, async () => {
     const s = await setup();
     await s.runUntilSettled();
     const tasks = s.store.listTasks(s.project.id);
@@ -163,6 +164,7 @@ describe('Dispatcher', () => {
         connectionId: null,
         model: '',
         instructions: '',
+        githubAppId: null,
       }),
     );
     setProjectStaff(
@@ -217,6 +219,7 @@ describe('Dispatcher', () => {
       connectionId: null,
       model: '',
       instructions: '',
+      githubAppId: null,
     });
     setProjectStaff(s.store, s.project, [quinn.id], s.engine.dispatcher.isBusy);
     expect(s.store.getAgent(auto.id)).toBeTruthy();
@@ -248,6 +251,7 @@ describe('Dispatcher with Staff taking over', () => {
       connectionId: null,
       model: '',
       instructions: '',
+      githubAppId: null,
     });
 
   it('keeps to the concurrency limit while a replaced auto developer finishes', async () => {

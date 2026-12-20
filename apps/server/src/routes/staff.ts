@@ -65,6 +65,7 @@ const memberBody = z.object({
   model: z.string().trim().max(STAFF_LIMITS.model).default(''),
   effort: z.enum(THINKING_EFFORTS).optional(),
   instructions: z.string().max(STAFF_LIMITS.instructions).default(''),
+  githubAppId: z.string().nullable().default(null),
 });
 
 const projectStaffBody = z.object({ staffIds: z.array(z.string()).max(50) });
@@ -100,6 +101,8 @@ export async function staffRoutes(app: FastifyInstance, ctx: AppContext) {
       .listStaff()
       .find((m) => m.id !== selfId && m.name.toLowerCase() === input.name.toLowerCase());
     if (clash) fail(409, `There is already a staff member called ${clash.name}`);
+    if (input.githubAppId && !store.getGitHubApp(input.githubAppId))
+      fail(400, 'That GitHub App no longer exists');
     if (input.connectionId) {
       const c = store.getConnection(input.connectionId) ?? fail(400, 'That connection no longer exists');
       if (!engineAccepts(input.engine, c.kind))

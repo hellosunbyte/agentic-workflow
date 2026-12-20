@@ -1,6 +1,7 @@
 import type { Config } from './config';
 import type { Store } from './db/store';
 import type { Bus } from './lib/bus';
+import { GitHubApps } from './github';
 import { Secrets } from './lib/secrets';
 
 /**
@@ -32,9 +33,16 @@ export interface AppContext {
   hooks: EngineHooks;
   /** Encrypts Staff API keys; defaults to one built from config. */
   secrets?: Secrets;
+  /** Agents' GitHub identities; the engine shares this instance. */
+  githubApps?: GitHubApps;
 }
 
 export function secretsFor(ctx: AppContext): Secrets {
   ctx.secrets ??= new Secrets({ secretsKey: ctx.config.SECRETS_KEY, keyFile: ctx.config.secretKeyFile });
   return ctx.secrets;
+}
+
+export function githubAppsFor(ctx: AppContext): GitHubApps {
+  ctx.githubApps ??= new GitHubApps(ctx.store, secretsFor(ctx), ctx.config.GITHUB_MODE === 'live');
+  return ctx.githubApps;
 }

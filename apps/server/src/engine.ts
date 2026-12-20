@@ -1,7 +1,7 @@
 import type { Config } from './config';
 import type { EngineHooks } from './context';
 import type { Store } from './db/store';
-import { createGitHub, Tracker, type GitHubClient } from './github';
+import { createGitHub, Tracker, type AgentIdentities, type GitHubClient } from './github';
 import { createProviders, type ProviderRegistry } from './providers';
 import type { Secrets } from './lib/secrets';
 import { AgentRunner } from './agents/runner';
@@ -16,15 +16,21 @@ import { DecisionHandler } from './workflow/decision-handler';
 export function createEngine(
   config: Config,
   store: Store,
-  deps: { github?: GitHubClient; providers?: ProviderRegistry; secrets?: Secrets } = {},
+  deps: {
+    github?: GitHubClient;
+    providers?: ProviderRegistry;
+    secrets?: Secrets;
+    /** Agents' own GitHub Apps; without it every agent uses the shared account. */
+    identities?: AgentIdentities;
+  } = {},
 ) {
   const github = deps.github ?? createGitHub(config);
   const providers = deps.providers ?? createProviders();
-  const tracker = new Tracker(store, github);
+  const tracker = new Tracker(store, github, deps.identities);
   const workspace = new Workspace(config.dataDir, github);
   const runner = new AgentRunner(store, providers, config, deps.secrets);
   const planner = new Planner(store, runner, workspace, tracker);
-  const pipeline = new Pipeline(store, runner, workspace, tracker, github);
+  const pipeline = new Pipeline(store, runner, workspace, tracker, github, deps.identities);
   const gate = new MergeGate(store, github, tracker, config.CI_WAIT_TIMEOUT_MS);
   pipeline.onApproved = (task, review) => gate.handle(task, review);
   const decisions = new DecisionHandler(store, tracker, github, gate);

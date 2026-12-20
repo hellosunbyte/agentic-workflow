@@ -169,4 +169,35 @@ export const migrations: string[] = [
   ALTER TABLE runs DROP COLUMN cost_usd;
   UPDATE projects SET settings = json_remove(settings, '$.weeklyBudgetUsd');
   `,
+  `
+  CREATE TABLE github_apps (
+    id TEXT PRIMARY KEY,
+    app_id TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    slug TEXT NOT NULL,
+    url TEXT NOT NULL,
+    owner TEXT NOT NULL DEFAULT '',
+    private_key_enc TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+  ALTER TABLE staff ADD COLUMN github_app_id TEXT REFERENCES github_apps(id) ON DELETE RESTRICT;
+
+  -- Settings for agents of the auto-created team, which are the same people in every project.
+  CREATE TABLE default_agents (
+    role TEXT NOT NULL,
+    name TEXT NOT NULL,
+    github_app_id TEXT NOT NULL REFERENCES github_apps(id) ON DELETE RESTRICT,
+    PRIMARY KEY (role, name)
+  );
+  `,
+  `
+  -- Apps being created on GitHub, so its redirect still works after a restart.
+  CREATE TABLE github_app_flows (
+    state TEXT PRIMARY KEY,
+    assign_to TEXT,
+    expires_at INTEGER NOT NULL
+  );
+  `,
 ];

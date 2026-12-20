@@ -69,7 +69,7 @@ describe('Store', () => {
   it('drops run costs and the weekly budget from older databases', () => {
     const db = new Database(':memory:');
     db.pragma('foreign_keys = ON');
-    const before = migrations.length - 1;
+    const before = migrations.findIndex((m) => m.includes('DROP COLUMN cost_usd'));
     for (const migration of migrations.slice(0, before)) db.exec(migration);
     db.pragma(`user_version = ${before}`);
     db.prepare(
