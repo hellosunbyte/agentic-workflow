@@ -1,4 +1,12 @@
-import { agentName, ROLE_LABEL, type Agent, type AgentRole, type Project } from '@control-room/shared';
+import {
+  agentName,
+  defaultSettings,
+  ROLE_LABEL,
+  type Agent,
+  type AgentRole,
+  type DefaultAgent,
+  type Project,
+} from '@control-room/shared';
 import type { Store } from '../db/store';
 
 /** Carries an HTTP status the app's error handler sends (`statusCode`). */
@@ -106,4 +114,30 @@ export function refreshTeams(store: Store, projectIds: string[], busy?: BusyChec
     const p = store.getProject(id);
     if (p) ensureTeam(store, p, busy);
   }
+}
+
+/**
+ * The auto-created team as Staff lists it: the usual line-up, plus the extra developers of any
+ * project that asks for more. The same name in two projects is the same agent here.
+ */
+export function listDefaultAgents(store: Store): DefaultAgent[] {
+  const projects = store.listProjects();
+  const developers = Math.max(
+    defaultSettings().developerCount,
+    ...projects.map((p) => p.settings.developerCount),
+  );
+  const apps = store.listDefaultAgentApps();
+  const auto = projects.flatMap((p) => store.listAgents(p.id).filter((a) => !a.staffId));
+  return ROLES.flatMap((role) =>
+    Array.from({ length: role === 'developer' ? developers : 1 }, (_, i) => {
+      const name = agentName(role, i);
+      const same = (a: { role: AgentRole; name: string }) => a.role === role && a.name === name;
+      return {
+        role,
+        name,
+        githubAppId: apps.find(same)?.githubAppId ?? null,
+        projectIds: [...new Set(auto.filter(same).map((a) => a.projectId))],
+      };
+    }),
+  );
 }

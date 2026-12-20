@@ -4,7 +4,7 @@ import { LABEL_COLORS, parseRepo, type GitHubClient, type IssueRef, type PrFile 
 
 const GITHUB_REQUEST_TIMEOUT_MS = 60_000;
 
-/** GitHub over a personal access token (needs repo contents, issues, pull requests, checks). */
+/** GitHub over a personal access token or a GitHub App's installation token (needs repo contents, issues, pull requests, checks). */
 export class OctokitGitHub implements GitHubClient {
   readonly mode = 'live' as const;
   private octokit: Octokit;
@@ -142,6 +142,29 @@ export class OctokitGitHub implements GitHubClient {
     const pull = await this.octokit.pulls.get({ ...parseRepo(repo), pull_number: pr }).catch(() => null);
     const conflict = pull?.data.mergeable === false && pull.data.mergeable_state === 'dirty';
     return { merged: false, message, needsYou: !conflict };
+  }
+
+  /** A formal review. GitHub refuses one from the account that opened the PR. */
+  async reviewPullRequest(repo: string, pr: number, verdict: 'approve' | 'request_changes', body: string) {
+    await this.octokit.pulls.createReview({
+      ...parseRepo(repo),
+      pull_number: pr,
+      event: verdict === 'approve' ? 'APPROVE' : 'REQUEST_CHANGES',
+      body,
+    });
+  }
+
+  async dismissReviews(repo: string, pr: number, logins: string[], message: string) {
+    const r = { ...parseRepo(repo), pull_number: pr };
+    const reviews = await this.octokit.paginate(this.octokit.pulls.listReviews, { ...r, per_page: 100 });
+    for (const login of logins) {
+      // Oldest first. An approval replaces the same account's earlier request; a comment doesn't.
+      const own = reviews.filter((v) => v.user?.login === login && v.state !== 'COMMENTED');
+      if (own.at(-1)?.state === 'APPROVED') continue;
+      for (const v of own)
+        if (v.state === 'CHANGES_REQUESTED')
+          await this.octokit.pulls.dismissReview({ ...r, review_id: v.id, message });
+    }
   }
 
   async closePullRequest(repo: string, pr: number) {

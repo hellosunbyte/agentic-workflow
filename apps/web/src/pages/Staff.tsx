@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import {
+  botLogin,
   connectionPreset,
   engineAccepts,
   ENGINE_LABEL,
@@ -9,6 +10,8 @@ import {
   STAFF_LIMITS,
   type AgentRole,
   type Connection,
+  type DefaultAgent,
+  type GitHubApp,
   type ProjectSummary,
   type RemoteModel,
   type StaffEngine,
@@ -16,6 +19,7 @@ import {
   type StaffMemberInput,
   type ThinkingEffort,
 } from '@control-room/shared';
+import { GitHubIdentity } from '../components/GitHubIdentity';
 import { KeyIcon, PlusIcon } from '../components/icons';
 import { Markdown } from '../components/Markdown';
 import { ModelSelect } from '../components/ModelSelect';
@@ -37,7 +41,10 @@ import './Staff.css';
 export const STAFF_TABS = [
   { label: 'Members', to: '/staff/members' },
   { label: 'Connections', to: '/staff/connections' },
+  { label: 'GitHub', to: '/staff/github' },
 ];
+
+const defaultKey = (a: DefaultAgent) => `default:${a.role}:${a.name}`;
 
 export function Avatar({ member, size = 32 }: { member: Pick<StaffMember, 'id' | 'name'>; size?: number }) {
   return (
@@ -62,12 +69,28 @@ export function StaffPage() {
   const staff = useResource<StaffMember[]>('/api/staff');
   const connections = useResource<Connection[]>('/api/connections');
   const projects = useResource<ProjectSummary[]>('/api/projects');
+  const defaults = useResource<DefaultAgent[]>('/api/staff/defaults');
+  const apps = useResource<GitHubApp[]>('/api/github-apps');
   const [params, setParams] = useSearchParams();
   const detailRef = useRef<HTMLElement>(null);
   const members = staff.data ?? [];
   const selectedId = params.get('member');
   const creating = selectedId === 'new';
-  const selected = creating ? undefined : (members.find((m) => m.id === selectedId) ?? members[0]);
+  const team = defaults.data ?? [];
+  const pickedDefault = team.find((a) => defaultKey(a) === selectedId);
+  const selected =
+    creating || pickedDefault ? undefined : (members.find((m) => m.id === selectedId) ?? members[0]);
+  const selectedDefault = pickedDefault ?? (creating || selected ? undefined : team[0]);
+  const count = members.length + team.length;
+  // Members can still be edited while the Apps can't be listed.
+  const appList = apps.data ?? (apps.error ? [] : undefined);
+  const failed = [
+    { what: 'staff', error: staff.error },
+    { what: 'the default team', error: defaults.error },
+    { what: 'GitHub Apps', error: apps.error },
+    { what: 'connections', error: connections.error },
+    { what: 'projects', error: projects.error },
+  ].filter((r) => r.error);
 
   const select = (id: string | null) => {
     setParams(
@@ -83,7 +106,7 @@ export function StaffPage() {
   };
 
   const reloadAll = async () => {
-    await Promise.all([staff.reload(), projects.reload()]);
+    await Promise.all([staff.reload(), projects.reload(), defaults.reload()]);
   };
 
   return (
@@ -93,14 +116,18 @@ export function StaffPage() {
         <section className="list" aria-label="Staff members">
           <div className="list-head">
             <span className="list-title">
-              {members.length ? `${members.length} ${members.length === 1 ? 'member' : 'members'}` : 'Staff'}
+              {count ? `${count} ${count === 1 ? 'member' : 'members'}` : 'Staff'}
             </span>
             <button type="button" className="btn primary sm" onClick={() => select('new')}>
               <PlusIcon size={14} /> New member
             </button>
           </div>
-          {staff.error && <div className="error-banner list-banner">{staff.error.message}</div>}
-          {staff.data && members.length === 0 && !creating && (
+          {failed.length > 0 && (
+            <div className="error-banner list-banner" role="alert">
+              Couldn’t load {failed.map((r) => r.what).join(', ')}: {failed[0]!.error!.message}
+            </div>
+          )}
+          {staff.data && defaults.data && count === 0 && !creating && (
             <div className="empty">
               No staff yet. Create agents with their own role, model, API key and instructions, then put them
               on projects.
@@ -108,7 +135,8 @@ export function StaffPage() {
           )}
           {ROLE_OPTIONS.map(({ role, label }) => {
             const group = members.filter((m) => m.role === role);
-            if (!group.length) return null;
+            const auto = team.filter((a) => a.role === role);
+            if (!group.length && !auto.length) return null;
             return (
               <div key={role}>
                 <h2 className="group-title">{label}s</h2>
@@ -135,13 +163,47 @@ export function StaffPage() {
                       </button>
                     </li>
                   ))}
+                  {auto.map((a) => {
+                    const app = apps.data?.find((x) => x.id === a.githubAppId);
+                    return (
+                      <li key={defaultKey(a)}>
+                        <button
+                          type="button"
+                          className="row"
+                          aria-current={a === selectedDefault}
+                          onClick={() => select(defaultKey(a))}
+                        >
+                          <Avatar member={{ id: defaultKey(a), name: a.name }} />
+                          <span className="row-main">
+                            <span className="row-title">
+                              {a.name} <span className="pill tone-idle">Default</span>
+                            </span>
+                            <span className="row-sub">{app ? botLogin(app) : 'Shared GitHub account'}</span>
+                          </span>
+                          <span className="faint row-age">
+                            {a.projectIds.length ? `${a.projectIds.length} proj.` : ''}
+                          </span>
+                        </button>
+                      </li>
+                    );
+                  })}
                 </ul>
               </div>
             );
           })}
         </section>
         <section className="detail" aria-label="Member detail" ref={detailRef}>
-          {staff.data && connections.data && projects.data && (creating || selected) ? (
+          {staff.data && selectedDefault && projects.data && appList ? (
+            <div className="detail-inner">
+              <DefaultAgentDetail
+                key={defaultKey(selectedDefault)}
+                agent={selectedDefault}
+                projects={projects.data}
+                apps={appList}
+                reload={defaults.reload}
+              />
+            </div>
+          ) : staff.data && connections.data && projects.data && appList && (creating || selected) ? (
             <div className="detail-inner">
               <MemberEditor
                 key={selected?.id ?? 'new'}
@@ -149,6 +211,7 @@ export function StaffPage() {
                 staff={members}
                 connections={connections.data}
                 projects={projects.data}
+                apps={appList}
                 onSaved={async (id) => {
                   await reloadAll();
                   select(id);
@@ -178,6 +241,88 @@ export function StaffPage() {
   );
 }
 
+/** A member of the auto-created team: only its GitHub identity is set here. */
+function DefaultAgentDetail({
+  agent,
+  projects,
+  apps,
+  reload,
+}: {
+  agent: DefaultAgent;
+  projects: ProjectSummary[];
+  apps: GitHubApp[];
+  reload: () => Promise<void>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState<{ ok: boolean; text: string }>();
+  const on = projects.filter((p) => agent.projectIds.includes(p.id));
+
+  const connect = async (githubAppId: string | null) => {
+    setBusy(true);
+    setStatus(undefined);
+    try {
+      await api.put('/api/staff/defaults', { role: agent.role, name: agent.name, githubAppId });
+      await reload();
+      setStatus({ ok: true, text: 'Saved' });
+    } catch (err) {
+      setStatus({ ok: false, text: (err as Error).message });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="stack-lg">
+      <div className="member-head">
+        <Avatar member={{ id: defaultKey(agent), name: agent.name }} size={48} />
+        <div>
+          <h1>{agent.name}</h1>
+          <p className="muted small" style={{ margin: 0 }}>
+            {ROLE_LABEL[agent.role]} · Default team
+          </p>
+        </div>
+      </div>
+      <section className="card stack" aria-labelledby="d-about">
+        <h2 id="d-about" className="card-title">
+          About
+        </h2>
+        <p className="muted small" style={{ margin: 0 }}>
+          {agent.name} joins projects automatically when you haven’t put your own{' '}
+          {ROLE_LABEL[agent.role].toLowerCase()} on them. The model is chosen per role in each project’s
+          settings.
+        </p>
+        {on.length ? (
+          <ul className="plain stack">
+            {on.map((p) => (
+              <li key={p.id}>
+                <Link to={`/projects/${p.id}/settings`}>{p.name}</Link>{' '}
+                <span className="faint small">· {p.repo}</span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="faint small" style={{ margin: 0 }}>
+            Not on any project right now.
+          </p>
+        )}
+      </section>
+      <GitHubIdentity
+        apps={apps}
+        value={agent.githubAppId}
+        onChange={(id) => void connect(id)}
+        role={agent.role}
+        createParams={{ role: agent.role, name: agent.name }}
+        disabled={busy}
+      />
+      {status && (
+        <div className={status.ok ? 'ok-banner' : 'error-banner'} role="status">
+          {status.text}
+        </div>
+      )}
+    </div>
+  );
+}
+
 const EMPTY: StaffMemberInput = {
   name: '',
   role: 'developer',
@@ -186,6 +331,7 @@ const EMPTY: StaffMemberInput = {
   connectionId: null,
   model: '',
   instructions: '',
+  githubAppId: null,
 };
 
 function toInput(m: StaffMember | undefined): StaffMemberInput {
@@ -199,6 +345,7 @@ function MemberEditor({
   staff,
   connections,
   projects,
+  apps,
   onSaved,
   onDeleted,
   onCancel,
@@ -208,6 +355,7 @@ function MemberEditor({
   staff: StaffMember[];
   connections: Connection[];
   projects: ProjectSummary[];
+  apps: GitHubApp[];
   onSaved: (id: string) => Promise<void>;
   onDeleted: () => Promise<void>;
   onCancel: () => void;
@@ -225,6 +373,11 @@ function MemberEditor({
   const [busy, setBusy] = useState(false);
   const set = <K extends keyof StaffMemberInput>(k: K, v: StaffMemberInput[K]) =>
     setForm((f) => ({ ...f, [k]: v }));
+
+  const saved = toInput(member);
+  const dirty = (Object.keys({ ...saved, ...form }) as (keyof StaffMemberInput)[]).some(
+    (k) => form[k] !== saved[k],
+  );
 
   const usable = connections.filter((c) => engineAccepts(form.engine, c.kind));
   const connection = connections.find((c) => c.id === form.connectionId);
@@ -436,6 +589,21 @@ function MemberEditor({
         name={form.name}
         value={form.instructions}
         onChange={(v) => set('instructions', v)}
+      />
+
+      <GitHubIdentity
+        apps={apps}
+        value={form.githubAppId}
+        onChange={(id) => set('githubAppId', id)}
+        role={form.role}
+        createParams={{ role: form.role, ...(member ? { staff: member.id } : {}) }}
+        saveFirst={
+          !member
+            ? 'Create the member first, then give it an App.'
+            : dirty
+              ? 'Save your changes first.'
+              : undefined
+        }
       />
 
       {member && <ProjectsField member={member} staff={staff} projects={projects} reload={reload} />}

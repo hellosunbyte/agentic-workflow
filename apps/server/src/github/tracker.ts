@@ -1,5 +1,6 @@
-import { STATUS_LABEL, type Task, type TaskStatus } from '@control-room/shared';
+import { botLogin, STATUS_LABEL, type Agent, type Task, type TaskStatus } from '@control-room/shared';
 import type { Store } from '../db/store';
+import { actAs, type AgentIdentities } from './apps';
 import type { GitHubClient } from './types';
 
 export function issueBody(task: Task, byId: Map<string, Task>): string {
@@ -25,10 +26,11 @@ export class Tracker {
   constructor(
     private store: Store,
     private github: GitHubClient,
+    private identities?: AgentIdentities,
   ) {}
 
   /** Creates issues for every draft task of the project (dependency order) and marks them ready. */
-  async publishPlan(projectId: string): Promise<number> {
+  async publishPlan(projectId: string, planner: Agent | null = null): Promise<number> {
     const project = this.store.getProject(projectId)!;
     await this.github.ensureLabels(project.repo);
     const tasks = this.store.listTasks(projectId).filter((t) => t.status === 'draft');
@@ -56,11 +58,13 @@ export class Tracker {
         this.store.updateTask(t.id, { status: 'ready' });
         continue;
       }
-      const issue = await this.github.createIssue(project.repo, {
-        title: fresh.title,
-        body: issueBody(fresh, byId),
-        labels: ['ready'],
-      });
+      const issue = await actAs(this.identities, planner, project, (bot) =>
+        (bot?.client ?? this.github).createIssue(project.repo, {
+          title: fresh.title,
+          body: issueBody(fresh, byId),
+          labels: ['ready'],
+        }),
+      );
       byId.set(t.id, this.store.updateTask(t.id, { issueNumber: issue.number, status: 'ready' }));
     }
     return ordered.length;
@@ -113,13 +117,67 @@ export class Tracker {
     return task;
   }
 
-  async comment(taskId: string, body: string, onPr = false): Promise<void> {
+  /**
+   * The reviewer's verdict on the PR: a formal GitHub review when the reviewer has its own App,
+   * otherwise a comment. Also a comment if GitHub refuses the review, e.g. because the same App
+   * opened the PR.
+   */
+  async review(
+    taskId: string,
+    agent: Agent,
+    verdict: 'approve' | 'request_changes',
+    body: string,
+  ): Promise<void> {
+    const task = this.store.getTask(taskId)!;
+    const project = this.store.getProject(task.projectId)!;
+    const bot = task.prNumber ? await this.identities?.for(agent, project) : null;
+    if (bot) {
+      try {
+        await bot.client.reviewPullRequest(project.repo, task.prNumber!, verdict, body);
+        return;
+      } catch (e) {
+        this.store.addEvent({
+          projectId: project.id,
+          agentId: agent.id,
+          taskId,
+          type: 'github.error',
+          message: `${agent.name} commented instead of reviewing PR #${task.prNumber}: ${(e as Error).message}`,
+        });
+      }
+    }
+    await this.comment(taskId, body, true, agent);
+  }
+
+  /**
+   * Before a merge that was decided here: a reviewer bot's earlier "changes requested" would still
+   * block it on GitHub, e.g. when you merge anyway or another reviewer approved. People's reviews stay.
+   */
+  async clearBotReviews(task: Task): Promise<void> {
+    const logins = this.store.listGitHubApps().map(botLogin);
+    if (!logins.length || !task.prNumber || !this.github.dismissReviews) return;
+    const project = this.store.getProject(task.projectId)!;
+    try {
+      await this.github.dismissReviews(project.repo, task.prNumber, logins, 'Merging from Control Room.');
+    } catch (e) {
+      this.store.addEvent({
+        projectId: project.id,
+        taskId: task.id,
+        type: 'github.error',
+        message: `Could not dismiss the requested changes on PR #${task.prNumber}: ${(e as Error).message}`,
+      });
+    }
+  }
+
+  /** `agent`: who is speaking; without one the shared account posts. */
+  async comment(taskId: string, body: string, onPr = false, agent: Agent | null = null): Promise<void> {
     const task = this.store.getTask(taskId)!;
     const n = onPr ? task.prNumber : task.issueNumber;
     if (!n) return;
     const project = this.store.getProject(task.projectId)!;
     try {
-      await this.github.comment(project.repo, n, body);
+      await actAs(this.identities, agent, project, (bot) =>
+        (bot?.client ?? this.github).comment(project.repo, n, body),
+      );
     } catch (e) {
       this.store.addEvent({
         projectId: task.projectId,

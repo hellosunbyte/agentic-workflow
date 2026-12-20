@@ -34,6 +34,8 @@ export interface GitHubClient {
     title: string,
   ): Promise<{ merged: boolean; message: string; needsYou?: boolean }>;
   closePullRequest(repo: string, pr: number): Promise<void>;
+  /** Withdraws the "changes requested" reviews these accounts still have open. Only GitHub has reviews. */
+  dismissReviews?(repo: string, pr: number, logins: string[], message: string): Promise<void>;
 }
 
 /** A merge only the user can unblock; the merge gate asks them instead of reworking the PR. */

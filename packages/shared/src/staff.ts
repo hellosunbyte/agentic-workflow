@@ -187,6 +187,8 @@ export interface StaffMember {
   effort?: ThinkingEffort;
   /** Markdown appended to the role's built-in instructions on every run. */
   instructions: string;
+  /** The GitHub App this member acts as; null = the server's GITHUB_TOKEN. */
+  githubAppId: string | null;
   /** Projects this member is on. */
   projectIds: string[];
   createdAt: string;

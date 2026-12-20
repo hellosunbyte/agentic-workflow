@@ -45,9 +45,11 @@ the brief with `?` to try the planning clarification flow after you start planni
    (in any terminal on the server machine, or in the app's built-in [terminal](#terminal)).
 2. Create a fine-grained GitHub token for your repositories (Contents, Issues and Pull requests:
    read/write; Checks and Metadata: read). Put it in `.env` as `GITHUB_TOKEN` with `GITHUB_MODE=live`.
-3. Optional: add a Telegram bot in Settings to get decisions on your phone (see below).
-4. `npm run build && npm start`, then open http://127.0.0.1:4317.
-5. Add an `AGENTS.md` to your repository with your conventions and review checklist
+3. Optional: give agents their own GitHub bot accounts in **Staff → GitHub**
+   ([how it works](docs/agents.md#github-identities)).
+4. Optional: add a Telegram bot in Settings to get decisions on your phone (see below).
+5. `npm run build && npm start`, then open http://127.0.0.1:4317.
+6. Add an `AGENTS.md` to your repository with your conventions and review checklist
    ([template](docs/AGENTS.template.md)).
 
 The server listens on 127.0.0.1 only and has no login. Agents run commands on this machine; read
@@ -145,16 +147,16 @@ dependencies as a Markdown file. The download reflects the latest saved edits.
 
 ## Screens
 
-| Screen      | What you do there                                                                        |
-| ----------- | ---------------------------------------------------------------------------------------- |
-| Projects    | All projects, progress, pause or resume each one                                         |
-| New project | Write the brief, attach docs, pick a GitHub repo or local folder, rules                  |
-| Canvas      | The live workflow: who is working on what, what is waiting on you; click a node for more |
-| Tasks       | Every task by milestone and status, its timeline, issue and PR; add or cancel tasks      |
-| Decisions   | Questions and held PRs, with options, a recommendation and a note for the agent          |
-| Staff       | Your own agents: role, model from any provider, API key, Markdown instructions; projects |
-| Settings    | GitHub status, providers, Telegram; per project: team, tests, merge rules                |
-| Terminal    | A shell on the server machine; sign in to Claude, Codex or Gemini from the browser       |
+| Screen      | What you do there                                                                              |
+| ----------- | ---------------------------------------------------------------------------------------------- |
+| Projects    | All projects, progress, pause or resume each one                                               |
+| New project | Write the brief, attach docs, pick a GitHub repo or local folder, rules                        |
+| Canvas      | The live workflow: who is working on what, what is waiting on you; click a node for more       |
+| Tasks       | Every task by milestone and status, its timeline, issue and PR; add or cancel tasks            |
+| Decisions   | Questions and held PRs, with options, a recommendation and a note for the agent                |
+| Staff       | The default team and your own agents: role, model, API key, instructions, GitHub bot; projects |
+| Settings    | GitHub status, providers, Telegram; per project: team, tests, merge rules                      |
+| Terminal    | A shell on the server machine; sign in to Claude, Codex or Gemini from the browser             |
 
 ## Terminal
 

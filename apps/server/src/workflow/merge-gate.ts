@@ -151,8 +151,16 @@ export class MergeGate {
   }
 
   private async mergeOnce(task: Task, by: 'auto' | 'you'): Promise<boolean> {
-    const fresh = this.store.getTask(task.id);
-    if (!fresh || !['review', 'waiting'].includes(fresh.status)) return false;
+    const mergeable = () => {
+      const t = this.store.getTask(task.id);
+      return t && ['review', 'waiting'].includes(t.status) ? t : null;
+    };
+    const before = mergeable();
+    if (!before) return false;
+    await this.tracker.clearBotReviews(before);
+    // Looked up again: you may have cancelled the task meanwhile.
+    const fresh = mergeable();
+    if (!fresh) return false;
     task = fresh;
     const project = this.store.getProject(task.projectId)!;
     const result = await this.github.mergePullRequest(project.repo, task.prNumber!, task.title);

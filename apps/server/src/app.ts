@@ -6,6 +6,7 @@ import fastifyStatic from '@fastify/static';
 import { ZodError } from 'zod';
 import type { AppContext } from './context';
 import { apiRoutes } from './routes/api';
+import { githubAppRoutes } from './routes/github-apps';
 import { staffRoutes } from './routes/staff';
 import { terminalRoutes, type TerminalOptions } from './routes/terminal';
 import { LocalRepoError } from './services/local-repo';
@@ -32,6 +33,7 @@ export async function buildApp(
 
   await app.register(async (api) => apiRoutes(api, ctx));
   await app.register(async (api) => staffRoutes(api, ctx));
+  await app.register(async (api) => githubAppRoutes(api, ctx));
   await app.register(async (api) => terminalRoutes(api, ctx, opts.terminal));
 
   if (opts.serveWeb && fs.existsSync(webDist)) {

@@ -7,6 +7,7 @@ import {
   type AppSettings,
   type Connection,
   type ConnectionKind,
+  type GitHubApp,
   type Decision,
   type Milestone,
   type PlanMessage,
@@ -97,7 +98,19 @@ const toStaff = (r: Row, projectIds: string[]): StaffMember => ({
   model: r.model as string,
   ...(r.effort ? { effort: r.effort as ThinkingEffort } : {}),
   instructions: r.instructions as string,
+  githubAppId: (r.github_app_id as string | null) ?? null,
   projectIds,
+  createdAt: r.created_at as string,
+  updatedAt: r.updated_at as string,
+});
+
+const toGitHubApp = (r: Row): GitHubApp => ({
+  id: r.id as string,
+  appId: r.app_id as string,
+  name: r.name as string,
+  slug: r.slug as string,
+  url: r.url as string,
+  owner: r.owner as string,
   createdAt: r.created_at as string,
   updatedAt: r.updated_at as string,
 });
@@ -921,8 +934,8 @@ export class Store {
     const now = nowIso();
     this.db
       .prepare(
-        `INSERT INTO staff (id, name, role, title, engine, connection_id, model, effort, instructions, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO staff (id, name, role, title, engine, connection_id, model, effort, instructions, github_app_id, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -934,6 +947,7 @@ export class Store {
         input.model,
         input.effort ?? null,
         input.instructions,
+        input.githubAppId,
         now,
         now,
       );
@@ -945,7 +959,7 @@ export class Store {
     this.db
       .prepare(
         `UPDATE staff SET name=?, role=?, title=?, engine=?, connection_id=?, model=?, effort=?, instructions=?,
-         updated_at=? WHERE id=?`,
+         github_app_id=?, updated_at=? WHERE id=?`,
       )
       .run(
         input.name,
@@ -956,6 +970,7 @@ export class Store {
         input.model,
         input.effort ?? null,
         input.instructions,
+        input.githubAppId,
         nowIso(),
         id,
       );
@@ -969,6 +984,104 @@ export class Store {
     const s = this.getStaff(id);
     this.db.prepare('DELETE FROM staff WHERE id = ?').run(id);
     if (s) this.staffEvent(`Staff member removed: ${s.name}`);
+  }
+
+  /* ---------------- GitHub identities ---------------- */
+
+  listGitHubApps(): GitHubApp[] {
+    return (this.db.prepare('SELECT * FROM github_apps ORDER BY created_at').all() as Row[]).map(toGitHubApp);
+  }
+
+  getGitHubApp(id: string): GitHubApp | null {
+    const r = this.db.prepare('SELECT * FROM github_apps WHERE id = ?').get(id) as Row | undefined;
+    return r ? toGitHubApp(r) : null;
+  }
+
+  /** The encrypted private key; decrypt with Secrets. */
+  getGitHubAppKey(id: string): string {
+    const r = this.db.prepare('SELECT private_key_enc FROM github_apps WHERE id = ?').get(id) as
+      { private_key_enc: string } | undefined;
+    return r?.private_key_enc ?? '';
+  }
+
+  /** Saving an App ID that is already here replaces its key and details. */
+  saveGitHubApp(
+    input: Omit<GitHubApp, 'id' | 'createdAt' | 'updatedAt'> & { privateKeyEnc: string },
+  ): GitHubApp {
+    const now = nowIso();
+    this.db
+      .prepare(
+        `INSERT INTO github_apps (id, app_id, name, slug, url, owner, private_key_enc, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(app_id) DO UPDATE SET name=excluded.name, slug=excluded.slug, url=excluded.url,
+           owner=excluded.owner, private_key_enc=excluded.private_key_enc, updated_at=excluded.updated_at`,
+      )
+      .run(
+        newId('gha'),
+        input.appId,
+        input.name,
+        input.slug,
+        input.url,
+        input.owner,
+        input.privateKeyEnc,
+        now,
+        now,
+      );
+    this.staffEvent(`GitHub App saved: ${input.name}`);
+    return toGitHubApp(this.db.prepare('SELECT * FROM github_apps WHERE app_id = ?').get(input.appId) as Row);
+  }
+
+  deleteGitHubApp(id: string): void {
+    const app = this.getGitHubApp(id);
+    this.db.prepare('DELETE FROM github_apps WHERE id = ?').run(id);
+    if (app) this.staffEvent(`GitHub App removed: ${app.name}`);
+  }
+
+  /** Remembers an App being created on GitHub. `assignTo` is the agent to connect, as JSON. */
+  startGitHubAppFlow(state: string, expiresAt: number, assignTo: string | null): void {
+    this.db.prepare('DELETE FROM github_app_flows WHERE expires_at < ?').run(Date.now());
+    this.db
+      .prepare('INSERT INTO github_app_flows (state, assign_to, expires_at) VALUES (?, ?, ?)')
+      .run(state, assignTo, expiresAt);
+  }
+
+  /** Each flow can be finished once; null when it is unknown, used or expired. */
+  takeGitHubAppFlow(state: string): { assignTo: string | null } | null {
+    const r = this.db.prepare('DELETE FROM github_app_flows WHERE state = ? RETURNING *').get(state) as
+      Row | undefined;
+    return r && (r.expires_at as number) >= Date.now() ? { assignTo: r.assign_to as string | null } : null;
+  }
+
+  setStaffGitHubApp(staffId: string, githubAppId: string | null): void {
+    this.db
+      .prepare('UPDATE staff SET github_app_id = ?, updated_at = ? WHERE id = ?')
+      .run(githubAppId, nowIso(), staffId);
+    this.staffEvent('GitHub identity changed');
+  }
+
+  setDefaultAgentGitHubApp(role: AgentRole, name: string, githubAppId: string | null): void {
+    if (githubAppId)
+      this.db
+        .prepare('INSERT OR REPLACE INTO default_agents (role, name, github_app_id) VALUES (?, ?, ?)')
+        .run(role, name, githubAppId);
+    else this.db.prepare('DELETE FROM default_agents WHERE role = ? AND name = ?').run(role, name);
+    this.staffEvent(`GitHub identity changed: ${name}`);
+  }
+
+  listDefaultAgentApps(): { role: AgentRole; name: string; githubAppId: string }[] {
+    return (this.db.prepare('SELECT * FROM default_agents').all() as Row[]).map((r) => ({
+      role: r.role as AgentRole,
+      name: r.name as string,
+      githubAppId: r.github_app_id as string,
+    }));
+  }
+
+  /** The App an agent acts as on GitHub, through its Staff profile or its default-agent entry. */
+  githubAppFor(agent: Pick<Agent, 'role' | 'name' | 'staffId'>): GitHubApp | null {
+    const id = agent.staffId
+      ? this.getStaff(agent.staffId)?.githubAppId
+      : this.listDefaultAgentApps().find((d) => d.role === agent.role && d.name === agent.name)?.githubAppId;
+    return id ? this.getGitHubApp(id) : null;
   }
 
   /** App-wide event so open pages refresh their Staff and team views. */

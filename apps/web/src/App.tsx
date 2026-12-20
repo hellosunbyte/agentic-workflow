@@ -6,6 +6,7 @@ import { ProjectLayout } from './layouts/ProjectLayout';
 import { CanvasPage } from './pages/Canvas';
 import { DecisionsPage } from './pages/Decisions';
 import { NewProjectPage } from './pages/NewProject';
+import { GitHubAppsPage } from './pages/GitHubApps';
 import { ProjectsPage } from './pages/Projects';
 import { SettingsPage } from './pages/Settings';
 import { StaffPage } from './pages/Staff';
@@ -26,6 +27,7 @@ export const routes: RouteObject[] = [
       { path: 'staff', element: <Navigate to="/staff/members" replace /> },
       { path: 'staff/members', element: <StaffPage /> },
       { path: 'staff/connections', element: <ConnectionsPage /> },
+      { path: 'staff/github', element: <GitHubAppsPage /> },
       {
         path: 'projects/:projectId',
         element: <ProjectLayout />,

@@ -38,4 +38,6 @@ export class RoutingGitHub implements GitHubClient {
     this.for(repo).mergePullRequest(repo, pr, title);
   closePullRequest: GitHubClient['closePullRequest'] = (repo, pr) =>
     this.for(repo).closePullRequest(repo, pr);
+  dismissReviews: NonNullable<GitHubClient['dismissReviews']> = async (repo, pr, logins, message) =>
+    this.for(repo).dismissReviews?.(repo, pr, logins, message);
 }
