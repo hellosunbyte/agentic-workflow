@@ -135,6 +135,27 @@ argument limits. Antigravity handles repository rules using its own configuratio
 Antigravity's output token count already includes thinking tokens, so they are not added again.
 Subscription quotas and model availability still depend on the account signed in on the server.
 
+## Usage limits
+
+When a provider refuses a run because the plan, quota or credit is used up, the run is recorded as an
+error with the provider's own message, and the **account** is paused: a Staff connection, or the
+machine's sign-in for a provider. If only one model ran out (Claude's weekly Opus or Sonnet limit),
+only agents on that model pause. Agents on other accounts keep working, in every project.
+
+- The task goes back to its queue. It doesn't count as a failed attempt and asks you nothing.
+- A developer's unfinished changes are committed to the task branch as `WIP`, and the next attempt is
+  told to continue from them.
+- Agents continue at the reset time the provider gave. If it gave none, they try
+  again after 2 minutes, then after 4, 8, 16 and every 30.
+- A planner turn that was stopped (discussion, plan or reply) is run again by itself.
+- You get one message per limit, in the activity feed and on Telegram. The project shows who is paused
+  and until when, with **Try now** for when you have added credit or raised the limit. Entering a new
+  key for a connection does the same.
+
+Limits are recognised in `apps/server/src/lib/usage-limit.ts` and remembered in the database
+(`agents/usage-limits.ts`), so a restart doesn't lose them. A new provider can throw `UsageLimitError`
+itself, with the reset time if it knows it.
+
 ## Model selection
 
 In **New project**, open **Rules**, pick **Agents run on**, then select a **Model**.
@@ -206,7 +227,8 @@ OpenRouter's list marks models that do. Tools (`providers/api-tools.ts`):
 
 Paths are confined to the working directory, symlinks included. Older tool output is shortened
 when the history grows past about 240k characters. Rate limits and transient errors are retried
-with backoff. Thinking effort goes out as `reasoning_effort` (OpenAI, Gemini API) or
+with backoff; a rate limit that persists or resets more than a minute later is a
+[usage limit](#usage-limits). Thinking effort goes out as `reasoning_effort` (OpenAI, Gemini API) or
 `reasoning.effort` (OpenRouter), with Extra high and Max sent as High.
 
 ## Adding a provider

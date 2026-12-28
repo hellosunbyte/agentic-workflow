@@ -168,6 +168,9 @@ export async function staffRoutes(app: FastifyInstance, ctx: AppContext) {
         fail(409, `${misfit.name} runs ${ENGINE_LABEL[misfit.engine]}, which can't use this provider type`);
     }
     modelCache.delete(before.id);
+    // A new key or server is another account: the old one's usage limit no longer applies.
+    if (body.apiKey !== undefined || !sameServer(before, kind, baseUrl))
+      ctx.hooks.retryUsageLimit?.(`connection:${before.id}`);
     return store.updateConnection(before.id, {
       ...(body.name !== undefined ? { name: body.name } : {}),
       kind,

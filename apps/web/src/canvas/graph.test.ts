@@ -126,6 +126,21 @@ describe('buildGraph', () => {
     });
   });
 
+  it('shows agents that wait for a usage limit as paused, and leaves the others alone', () => {
+    const d = detail();
+    d.limits = [
+      { id: 'claude', label: 'Claude', message: '', resetsAt: now, until: now, agentIds: ['a1', 'a3'] },
+    ];
+    d.agents[1] = agent('a1', 'developer', 'Nova');
+    const graph = buildGraph(d, '/projects/p');
+    const subtitle = (id: string) => graph.nodes.find((n) => n.id === id)!.subtitle;
+    expect(subtitle('a1')).toBe('Developer · paused');
+    expect(subtitle('a3')).toBe('paused');
+    expect(subtitle('a4')).toBe('idle');
+    expect(graph.panels.a1).toMatchObject({ status: 'Paused · usage limit' });
+    expect(graph.panels.a1!.now).toMatch(/^Claude usage limit reached, resets/);
+  });
+
   it('routes a waiting planner and the human decision back into the conversation', () => {
     const d = detail();
     d.project.status = 'plan_waiting';

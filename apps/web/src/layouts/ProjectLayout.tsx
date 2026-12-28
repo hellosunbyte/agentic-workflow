@@ -4,6 +4,7 @@ import { GearIcon } from '../components/icons';
 import { Switch } from '../components/Switch';
 import { TopBar } from '../components/TopBar';
 import { PlannerConversation } from '../components/PlannerConversation';
+import { UsageLimits } from '../components/UsageLimits';
 import { api } from '../lib/api';
 import { useResource } from '../lib/live';
 
@@ -86,6 +87,7 @@ export function ProjectLayout() {
         </div>
       ) : data ? (
         <>
+          <UsageLimits projectId={projectId} limits={data.limits} agents={data.agents} onRetry={reload} />
           <Outlet context={{ detail: data, reload, base } satisfies ProjectOutlet} />
           <PlannerConversation key={projectId} detail={data} showTrigger={false} onProjectChange={reload} />
         </>

@@ -207,9 +207,24 @@ export async function apiRoutes(app: FastifyInstance, ctx: AppContext) {
         decisions: store.listDecisions({ projectId: project.id }),
         events: store.listEvents(project.id, 200),
         staff: store.listStaff().filter((m) => m.projectIds.includes(project.id)),
+        limits: hooks.usageLimits?.(project.id) ?? [],
       };
     },
   );
+
+  app.post<{ Params: { id: string } }>('/api/projects/:id/usage-limits/retry', async (req, reply) => {
+    if (!store.getProject(req.params.id)) return notFound(reply, 'Project');
+    const { limitId } = z.object({ limitId: z.string().min(1).max(500) }).parse(req.body);
+    const limit = hooks.usageLimits?.(req.params.id).find((l) => l.id === limitId);
+    if (!limit) return reply.code(409).send({ error: 'This usage limit is already over' });
+    hooks.retryUsageLimit?.(limit.id);
+    store.addEvent({
+      projectId: req.params.id,
+      type: 'usage.retry',
+      message: `You asked the agents on ${limit.label} to try again now`,
+    });
+    return reply.code(204).send();
+  });
 
   app.patch<{ Params: { id: string } }>('/api/projects/:id', async (req, reply) => {
     const before = store.getProject(req.params.id);

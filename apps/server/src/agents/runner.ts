@@ -2,7 +2,17 @@ import type { Agent, ProviderChoice, Project } from '@control-room/shared';
 import type { Config } from '../config';
 import type { Store } from '../db/store';
 import { Secrets } from '../lib/secrets';
+import { usageLimitFrom } from '../lib/usage-limit';
 import type { AgentRunRequest, AgentRunResult, ProviderRegistry } from '../providers';
+import { UsageLimits, UsagePausedError, type Account, type AccountLimit } from './usage-limits';
+
+const PROVIDER_LABEL: Record<ProviderChoice['provider'], string> = {
+  claude: 'Claude',
+  codex: 'Codex',
+  gemini: 'Gemini',
+  api: 'API',
+  mock: 'Mock',
+};
 
 /** How one agent's turn runs: provider and model, plus a Staff member's account and instructions. */
 export interface RunSetup {
@@ -35,12 +45,16 @@ export class AgentRunner {
   private operations = new Map<string, { controller: AbortController; done: Promise<void> }>();
   private allOperations = new Set<{ agentId: string; controller: AbortController; done: Promise<void> }>();
 
+  readonly limits: UsageLimits;
+
   constructor(
     private store: Store,
     private providers: ProviderRegistry,
     private config: Config,
     private secrets = new Secrets({ secretsKey: config.SECRETS_KEY, keyFile: config.secretKeyFile }),
-  ) {}
+  ) {
+    this.limits = new UsageLimits(store);
+  }
 
   providerFor(project: Project, role: Agent['role']): ProviderChoice {
     const override = this.config.AGENT_PROVIDER_OVERRIDE;
@@ -78,6 +92,23 @@ export class AgentRunner {
       throw new Error(`${member.name} has no connection; pick one in Staff`);
     }
     return { choice, connection, instructions: member.instructions };
+  }
+
+  private accountFor(project: Project, agent: Agent): Account {
+    const member =
+      agent.staffId && !this.config.AGENT_PROVIDER_OVERRIDE ? this.store.getStaff(agent.staffId) : null;
+    const { provider, model = '' } = member
+      ? { provider: member.engine, model: member.model }
+      : this.providerFor(project, agent.role);
+    const connection = member?.connectionId ? this.store.getConnection(member.connectionId) : null;
+    return connection
+      ? { id: `connection:${connection.id}`, label: connection.name, model }
+      : { id: provider, label: PROVIDER_LABEL[provider], model };
+  }
+
+  /** The usage limit this agent is waiting out, if any. */
+  limitFor(project: Project, agent: Agent): AccountLimit | null {
+    return this.limits.active(this.accountFor(project, agent));
   }
 
   isBusy(agentId: string) {
@@ -144,6 +175,10 @@ export class AgentRunner {
     this.signal(agent.id)?.throwIfAborted();
     const project = this.store.getProject(agent.projectId)!;
 
+    const account = this.accountFor(project, agent);
+    const waiting = this.limits.active(account);
+    if (waiting) throw new UsagePausedError(waiting);
+
     const setup = this.setupFor(project, agent);
     const { choice } = setup;
     const provider = this.providers(choice.provider);
@@ -188,6 +223,7 @@ export class AgentRunner {
           // Keep the canvas fresh without flooding the event log.
           if (Date.now() - lastProgress < 3000) return;
           lastProgress = Date.now();
+          this.limits.recovered(account);
           this.store.updateAgent(agent.id, { activity: `${input.activity} · ${line}`.slice(0, 240) });
           this.store.addEvent({
             projectId: project.id,
@@ -210,8 +246,10 @@ export class AgentRunner {
         outputTokens: result.outputTokens,
         summary: result.text,
       });
+      this.limits.recovered(account);
       return result;
     } catch (e) {
+      const limited = controller.signal.aborted ? null : usageLimitFrom(e);
       this.store.finishRun(run.id, {
         status: controller.signal.aborted && !timedOut ? 'cancelled' : 'error',
         inputTokens: Number((e as { inputTokens?: number }).inputTokens ?? 0) || 0,
@@ -223,6 +261,19 @@ export class AgentRunner {
       if (timedOut)
         throw new Error(`Agent run timed out after ${this.config.AGENT_RUN_TIMEOUT_MS}ms`, { cause: e });
       if (controller.signal.aborted) throw new DOMException('Agent run cancelled', 'AbortError');
+      if (limited) {
+        const { limit, isNew } = this.limits.hit(account, limited);
+        const paused = new UsagePausedError(limit);
+        // One event (and Telegram message) per limit, however many agents run into it.
+        if (isNew)
+          this.store.addEvent({
+            projectId: project.id,
+            agentId: agent.id,
+            type: 'usage.limited',
+            message: `${paused.message}. Agents using it are paused and will continue by themselves.`,
+          });
+        throw paused;
+      }
       throw e;
     } finally {
       clearTimeout(timer);

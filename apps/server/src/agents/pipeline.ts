@@ -15,10 +15,13 @@ import {
   reviewerPrompt,
 } from './prompts';
 import type { AgentRunner } from './runner';
+import { UsagePausedError } from './usage-limits';
 import type { Workspace } from './workspace';
 import { qaRework } from '../workflow/rework';
 
 const MAX_FAILURES = 3;
+const UNFINISHED_NOTE =
+  'An earlier attempt stopped partway at a usage limit. Its unfinished work is already on this branch: review it (git log, git diff) and continue from there.';
 
 const ref = (t: Task) => (t.prNumber ? `PR #${t.prNumber}` : `#${t.issueNumber ?? '?'}`);
 
@@ -203,6 +206,8 @@ export class Pipeline {
       this.failures.delete(task.id);
       this.free(agent);
     } catch (e) {
+      if (dir && e instanceof UsagePausedError)
+        await this.saveUnfinished(agent, project, task, dir, branch, signal);
       await this.fail(agent, task, 'ready', e);
     } finally {
       if (dir) await this.workspace.removeWorktree(project, dir).catch(() => undefined);
@@ -431,6 +436,32 @@ export class Pipeline {
     });
   }
 
+  /** Pushes what the developer had when its usage ran out, so the next attempt continues from it. */
+  private async saveUnfinished(
+    agent: Agent,
+    project: Project,
+    task: Task,
+    dir: string,
+    branch: string,
+    signal: AbortSignal,
+  ) {
+    try {
+      const message = `WIP #${task.issueNumber}: ${task.title}`;
+      const saved = await this.workspace.commitAndPush(project, dir, branch, message, signal);
+      if (saved && !task.notes.includes(UNFINISHED_NOTE))
+        this.store.updateTask(task.id, { notes: [...task.notes, UNFINISHED_NOTE] });
+    } catch (e) {
+      if (signal.aborted) return;
+      this.store.addEvent({
+        projectId: project.id,
+        agentId: agent.id,
+        taskId: task.id,
+        type: 'task.error',
+        message: `Could not save the unfinished work on ${ref(task)}: ${(e as Error).message.split('\n')[0]}`,
+      });
+    }
+  }
+
   /** Puts the task back in its queue; after repeated failures, asks you what to do. */
   private async fail(agent: Agent, task: Task, back: Task['status'], e: unknown, key = task.id) {
     const project = this.store.getProject(task.projectId);
@@ -440,6 +471,20 @@ export class Pipeline {
     this.free(agent);
     if (this.store.getTask(task.id)!.status === 'cancelled') return;
     if (cancelled) {
+      await this.tracker.setStatus(task.id, back);
+      return;
+    }
+    if (e instanceof UsagePausedError) {
+      // Not the task's fault: it doesn't count as a failure, and waits for the account to reset.
+      const stage = back === 'ready' ? 'Coding' : back === 'qa' ? 'QA tests' : 'Review';
+      this.store.addTimeline(task.id, stage, `Paused: ${msg}`);
+      this.store.addEvent({
+        projectId: project.id,
+        agentId: agent.id,
+        taskId: task.id,
+        type: 'task.paused',
+        message: `${agent.name} paused ${ref(task)}: ${msg}`,
+      });
       await this.tracker.setStatus(task.id, back);
       return;
     }

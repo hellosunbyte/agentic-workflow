@@ -100,6 +100,8 @@ brief ─▶ planner ─▶ plan (you approve) ─▶ issues labelled `ready`
   to QA and to the reviewer.
 - **QA and review.** Failed QA goes back to the developer with the report; after three failed attempts
   the task asks you. Requested changes go back up to the review-round limit; then the PR is held for you.
+- **Usage limits.** When an account runs out, only its agents pause; unfinished work is kept and they
+  continue by themselves after the reset. See [Usage limits](docs/agents.md#usage-limits).
 - **Merge gate.** Auto-merges when tests pass, the reviewer approves and nothing in your rules needs
   you: new dependencies, interface changes, build/CI config, high risk, or "ask before every merge".
 - **Decisions.** When an agent needs a call (or the gate holds a PR), the task waits and you get a
@@ -200,7 +202,7 @@ returns `{enabled, reason?}`.
 3. Enter both in Settings (or `.env`) and press **Send a test message**.
 
 Each new decision arrives with one button per option; pressing one answers it. The bot also tells
-you when a plan is ready, a plan failed or a project is done. It polls
+you when a plan is ready, a plan failed, an account ran out of usage or a project is done. It polls
 Telegram, so the server needs no public address. Button presses from other chats are ignored.
 
 ## Configuration

@@ -1,3 +1,4 @@
+import type { UsageLimit } from '@control-room/shared';
 import type { Config } from './config';
 import type { Store } from './db/store';
 import type { Bus } from './lib/bus';
@@ -23,6 +24,10 @@ export interface EngineHooks {
   telegramEnabled?(): boolean;
   /** Whether the engine has work in hand for an agent, which its database status may not show yet. */
   isAgentBusy?(agentId: string): boolean;
+  /** Usage limits this project's agents are waiting out. */
+  usageLimits?(projectId: string): UsageLimit[];
+  /** Lets the agents on an account try again now, without waiting for its limit to end. */
+  retryUsageLimit?(limitId: string): void;
 }
 
 export interface AppContext {

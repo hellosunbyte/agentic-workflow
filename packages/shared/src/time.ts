@@ -24,6 +24,21 @@ export function duration(fromIso: string, toIso: string): string {
   return r ? `${h} h ${r} min` : `${h} h`;
 }
 
+/** "11:30 PM", or "Dec 30, 3:05 PM" on another day */
+export function clockTime(iso: string, now: Date = new Date()): string {
+  const d = new Date(iso);
+  const day = d.toDateString() === now.toDateString() ? {} : ({ month: 'short', day: 'numeric' } as const);
+  return d.toLocaleString('en-US', { ...day, hour: 'numeric', minute: '2-digit' }).replace(/\u202f/g, ' ');
+}
+
+/** "Claude usage limit reached, resets 11:30 PM" */
+export function describeLimit(
+  limit: { label: string; resetsAt: string | null; until: string },
+  now: Date = new Date(),
+): string {
+  return `${limit.label} usage limit reached, ${limit.resetsAt ? 'resets' : 'next try'} ${clockTime(limit.until, now)}`;
+}
+
 /** "just now" or "4 min ago" */
 export function ago(fromIso: string, now: Date = new Date()): string {
   const a = shortAge(fromIso, now);
