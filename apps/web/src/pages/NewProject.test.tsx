@@ -8,6 +8,7 @@ import {
   type ProjectSettingsPatch,
 } from '@control-room/shared';
 import { api } from '../lib/api';
+import { LiveProvider } from '../lib/live';
 import { NewProjectPage } from './NewProject';
 
 const now = '2026-12-09T12:00:00.000Z';
@@ -137,7 +138,11 @@ function renderNew(initial = '/new') {
     ],
     { initialEntries: [initial] },
   );
-  const view = render(<RouterProvider router={router} />);
+  const view = render(
+    <LiveProvider>
+      <RouterProvider router={router} />
+    </LiveProvider>,
+  );
   return { ...view, router };
 }
 
@@ -151,7 +156,7 @@ function fillBrief() {
 }
 
 describe('New project discussion', () => {
-  it('submits once and scrolls to an inline discussion on the same page without starting a plan', async () => {
+  it('submits once and opens a full-page discussion without starting a plan', async () => {
     const { router } = renderNew();
     fillBrief();
     const form = screen.getByRole('form', { name: 'Describe your project' });
@@ -170,22 +175,45 @@ describe('New project discussion', () => {
     });
     expect(router.state.location.pathname).toBe('/new');
     expect(router.state.location.search).toBe('?project=p1');
-    expect(scroll).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' });
+    // Scrolling the page would also scroll the app frame and hide the top bar.
+    expect(scroll).not.toHaveBeenCalled();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(screen.queryByRole('form', { name: 'Describe your project' })).not.toBeInTheDocument();
-    expect(screen.getByText('Your submitted brief')).toBeInTheDocument();
-    expect(within(chat).getByRole('button', { name: 'Start planning' })).toBeEnabled();
+    // Two ways on: reply, or skip.
     expect(within(chat).getByRole('button', { name: 'Skip discussion' })).toBeEnabled();
+    expect(within(chat).queryByRole('button', { name: 'Start planning' })).not.toBeInTheDocument();
   });
 
   it('resumes a saved discussion and brief after refresh without creating another project', async () => {
     renderNew('/new?project=p1');
     const chat = await screen.findByRole('region', { name: 'Chat with Atlas' });
     await within(chat).findByText(detail.project.brief);
-    expect(screen.getAllByText(detail.project.brief)).toHaveLength(2);
+    expect(screen.getAllByText(detail.project.brief)).toHaveLength(1);
     expect(posts).toHaveLength(0);
     expect(within(chat).getByRole('textbox', { name: 'Message to planner' })).toHaveFocus();
-    expect(scroll).toHaveBeenCalledTimes(1);
+  });
+
+  it('formats the planner’s Markdown but shows your own words as typed', async () => {
+    history[0]!.content = 'Use **my** wording';
+    history[1]!.content = 'Two **options**:\n\n- Email\n- Push';
+    renderNew('/new?project=p1');
+    const chat = await screen.findByRole('region', { name: 'Chat with Atlas' });
+    expect((await within(chat).findByText('options')).tagName).toBe('STRONG');
+    expect(within(chat).getAllByRole('listitem')).toHaveLength(2);
+    expect(within(chat).getByText('Use **my** wording')).toBeInTheDocument();
+  });
+
+  it('keeps your place in the conversation when it refetches without anything new', async () => {
+    renderNew('/new?project=p1');
+    const chat = await screen.findByRole('region', { name: 'Chat with Atlas' });
+    await within(chat).findByText(history[1]!.content);
+    const thread = within(chat).getByRole('log');
+    thread.scrollTop = 123;
+    // Same messages, with a visible difference that shows the refetch has landed.
+    history = history.map((m) => ({ ...m, content: `${m.content} (refetched)` }));
+    fireEvent(window, new Event('focus'));
+    await within(chat).findByText(history[1]!.content);
+    expect(thread.scrollTop).toBe(123);
   });
 
   it('bypasses discussion directly from the brief form', async () => {
@@ -200,6 +228,7 @@ describe('New project discussion', () => {
   });
 
   it('starts planning explicitly from the discussion and navigates to its canvas', async () => {
+    history.push({ id: 'mine', projectId: 'p1', role: 'user', content: 'Email first', createdAt: now });
     renderNew('/new?project=p1');
     const chat = await screen.findByRole('region', { name: 'Chat with Atlas' });
     await within(chat).findByText(history[1]!.content);
@@ -219,6 +248,7 @@ describe('New project discussion', () => {
     unmount();
     posts = [];
     detail.project.status = 'discussion';
+    history.push({ id: 'mine', projectId: 'p1', role: 'user', content: 'Email first', createdAt: now });
     renderNew('/new?project=p1');
     chat = await screen.findByRole('region', { name: 'Chat with Atlas' });
     await within(chat).findByText(history[1]!.content);
@@ -226,7 +256,9 @@ describe('New project discussion', () => {
       target: { value: 'Use email alerts' },
     });
     expect(within(chat).getByRole('button', { name: 'Start planning' })).toBeDisabled();
-    expect(within(chat).getByText('Send your draft message first, or skip discussion.')).toBeInTheDocument();
+    expect(
+      within(chat).getByText('Send your message first, or clear it to start planning.'),
+    ).toBeInTheDocument();
     expect(posts).toHaveLength(0);
   });
 

@@ -9,6 +9,7 @@
 }
 
 .planner-chat {
+  position: relative;
   display: flex;
   flex-direction: column;
   width: min(100%, 600px);
@@ -23,15 +24,63 @@
   overflow: hidden;
 }
 
+/* Fills the page: only the thread scrolls, and its content stays in a readable centred column. */
 .planner-chat-inline {
+  --gutter: max(24px, calc((100% - 960px) / 2));
+  flex: 1;
   width: 100%;
-  height: min(720px, 85dvh);
-  min-height: 480px;
-  max-height: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
 }
 
-.planner-chat-inline .planner-thread {
-  min-height: 160px;
+.planner-chat.planner-chat-inline > * {
+  padding-inline: var(--gutter);
+}
+
+.planner-chat.planner-chat-inline > .planner-chat-error {
+  margin-inline: var(--gutter);
+  padding-inline: 14px;
+}
+
+/* One line: the top bar already names the project, and the composer says what to do next. */
+.planner-chat-inline .planner-chat-head {
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 24px;
+  padding-block: 12px;
+}
+
+.planner-chat-inline .planner-chat-head h2 {
+  margin: 0;
+  font-size: 16px;
+  letter-spacing: 0;
+}
+
+.planner-chat-inline .planner-composer {
+  padding-block: 14px;
+}
+
+.planner-chat-inline .planner-composer .textarea {
+  min-height: 64px;
+}
+
+.planner-chat-inline .planner-message-content {
+  font-size: 14px;
+}
+
+.planner-chat-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  color: var(--text-muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.planner-chat > .planner-stop {
+  align-self: flex-start;
+  margin: 10px 20px;
 }
 
 .planner-chat-head {
@@ -85,6 +134,10 @@
   line-height: 1.5;
 }
 
+.planner-state[hidden] {
+  display: none;
+}
+
 .planner-state.needs-answer {
   background: var(--attention-bg);
   color: var(--attention-fg);
@@ -101,6 +154,7 @@
 }
 
 .planner-thread {
+  position: relative;
   flex: 1;
   min-height: 100px;
   overflow-y: auto;
@@ -170,6 +224,11 @@
   overflow-wrap: anywhere;
 }
 
+.planner-message-content .markdown {
+  font-size: inherit;
+  line-height: inherit;
+}
+
 .planner-message.user .planner-message-content {
   border-color: var(--accent-ring);
   border-radius: 12px 4px 12px 12px;
@@ -200,10 +259,15 @@
 .planner-composer-actions {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   flex-wrap: wrap;
   gap: 10px;
   margin-top: 12px;
+}
+
+.planner-composer-actions .hint {
+  margin-right: auto;
+  color: var(--text-muted);
+  font-size: 13px;
 }
 
 .planner-composer .error-banner {
@@ -247,7 +311,11 @@
   .planner-composer-actions .hint {
     flex-basis: 100%;
   }
-  .planner-composer-actions .btn {
-    margin-left: auto;
+  .planner-composer-actions {
+    justify-content: flex-end;
+  }
+  .planner-chat-inline {
+    --gutter: 16px;
+    border-radius: 0;
   }
 }

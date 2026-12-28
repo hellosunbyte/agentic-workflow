@@ -30,48 +30,20 @@
   margin: 0 auto;
 }
 
-.submitted-project-head h1 {
-  margin: 14px 0 8px;
-  font-size: 30px;
-  overflow-wrap: anywhere;
-}
-
-.submitted-project-head p {
-  margin: 0;
-  font-size: 14px;
-  line-height: 1.7;
-}
-
-.submitted-brief summary {
-  cursor: pointer;
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.submitted-brief-content {
-  max-height: 200px;
-  overflow-y: auto;
-  margin-top: 16px;
-  color: var(--text-2);
-  font-size: 13px;
-  line-height: 1.7;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.submitted-brief-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px 20px;
-  margin-top: 18px;
-  padding-top: 14px;
-  border-top: 1px solid var(--border);
-  color: var(--text-muted);
-  font-size: 12px;
-  overflow-wrap: anywhere;
-}
-
 .new-project-discussion {
-  scroll-margin-top: 24px;
+  flex: 1;
+  min-height: 0;
+  display: flex;
   outline: none;
+}
+
+/* The composer sits at the bottom here, so notifications move into the empty end of the top bar. */
+.app:has(.new-project-discussion) .app-notifications {
+  top: calc((var(--topbar-h) - 38px) / 2);
+  right: 16px;
+  bottom: auto;
+}
+
+.app:has(.new-project-discussion) :is(.app-notifications, .planner-notifications) {
+  flex-direction: column-reverse;
 }
