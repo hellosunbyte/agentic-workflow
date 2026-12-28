@@ -125,6 +125,8 @@ function PlannerChat({
   const ready = project.status === 'plan_review';
   const discussion = project.status === 'discussion' || project.status === 'discussing';
   const inline = presentation === 'inline';
+  /** You have said something beyond the brief, so moving on is no longer "skipping". */
+  const discussed = !!messages?.some((m) => m.role === 'user' && m.kind !== 'brief');
   const pending = waiting || project.status === 'planning' || project.status === 'discussing';
   const lastAssistant = messages
     ?.slice()
@@ -165,10 +167,17 @@ function PlannerChat({
     else composer.current?.focus();
   }, [approved, publishing, pending, actionBusy, inline]);
 
+  // Only when something new arrives: the regular refetch must not move you while you read.
+  const lastMessage = messages?.at(-1);
+  const lastMessageId = lastMessage?.id;
+  const lastIsReply = lastMessage?.role === 'assistant';
   useEffect(() => {
     const el = thread.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [messages, pending]);
+    if (!el) return;
+    // Start a reply at its first line; long ones are read from the top.
+    const reply = lastIsReply && !pending ? [...el.querySelectorAll<HTMLElement>('article')].at(-1) : null;
+    el.scrollTop = reply ? reply.offsetTop - 24 : el.scrollHeight;
+  }, [lastMessageId, lastIsReply, pending]);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -248,6 +257,31 @@ function PlannerChat({
     }
   };
 
+  const stopPlanner = async () => {
+    setActionBusy(true);
+    setError(undefined);
+    try {
+      await api.post(`/api/projects/${project.id}/plan/stop`);
+      setWaiting(false);
+      await onProjectChange?.();
+      await reload();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setActionBusy(false);
+    }
+  };
+  const stopButton = pending && ['planning', 'discussing'].includes(project.status) && (
+    <button
+      type="button"
+      className="btn danger sm planner-stop"
+      disabled={actionBusy}
+      onClick={() => void stopPlanner()}
+    >
+      Stop planner
+    </button>
+  );
+
   const chat = (
     <div
       className={`planner-chat${inline ? ' planner-chat-inline' : ''}`}
@@ -261,9 +295,9 @@ function PlannerChat({
     >
       <header className="planner-chat-head">
         <div>
-          <span className="planner-chat-eyebrow">{project.name}</span>
+          {!inline && <span className="planner-chat-eyebrow">{project.name}</span>}
           <h2 id="planner-chat-title">Chat with {planner}</h2>
-          <p id="planner-chat-description">
+          <p id="planner-chat-description" className={inline ? 'sr-only' : undefined}>
             {discussion
               ? 'Explore ideas, compare options, and decide what to build before planning.'
               : approved
@@ -271,7 +305,18 @@ function PlannerChat({
                 : 'Ask questions or describe changes. You approve the plan before work begins.'}
           </p>
         </div>
-        {!inline && (
+        {inline ? (
+          <div className="planner-chat-meta">
+            <span>{project.repo}</span>
+            <span>
+              {project.settings.providers.planner.provider} ·{' '}
+              {project.settings.providers.planner.model || 'Provider default'}
+            </span>
+            <Link className="link" to={`/projects/${project.id}/settings`}>
+              Project settings
+            </Link>
+          </div>
+        ) : (
           <button type="button" className="icon-btn" aria-label="Close planner chat" onClick={onClose}>
             <CloseIcon size={18} />
           </button>
@@ -280,6 +325,8 @@ function PlannerChat({
       <div
         className={`planner-state ${!pending && needsAnswer ? 'needs-answer' : !pending && ready ? 'ready' : ''}`}
         role="status"
+        // The full-page discussion says this beside the buttons instead, to leave room to read.
+        hidden={inline && discussion}
       >
         {publishing ? (
           <>
@@ -308,30 +355,8 @@ function PlannerChat({
           'Start with your brief, then shape the plan together.'
         )}
       </div>
-      {pending && ['planning', 'discussing'].includes(project.status) && (
-        <button
-          type="button"
-          className="btn danger sm"
-          disabled={actionBusy}
-          onClick={async () => {
-            setActionBusy(true);
-            setError(undefined);
-            try {
-              await api.post(`/api/projects/${project.id}/plan/stop`);
-              setWaiting(false);
-              await onProjectChange?.();
-              await reload();
-            } catch (e) {
-              setError((e as Error).message);
-            } finally {
-              setActionBusy(false);
-            }
-          }}
-        >
-          Stop planner
-        </button>
-      )}
-      {(tasks.length > 0 || project.status === 'draft' || discussion) && (
+      {!discussion && stopButton}
+      {(tasks.length > 0 || project.status === 'draft') && (
         <div className="planner-plan-links" aria-label="Plan actions">
           {tasks.length > 0 && (
             <>
@@ -352,29 +377,6 @@ function PlannerChat({
             >
               Generate plan
             </button>
-          )}
-          {discussion && (
-            <>
-              <button
-                type="button"
-                className="btn primary sm"
-                disabled={actionBusy || !!content.trim()}
-                onClick={() => void planAction('plan')}
-              >
-                Start planning
-              </button>
-              <button
-                type="button"
-                className="btn ghost sm"
-                disabled={actionBusy}
-                onClick={() => void planAction('plan')}
-              >
-                Skip discussion
-              </button>
-              {content.trim() && (
-                <span className="hint">Send your draft message first, or skip discussion.</span>
-              )}
-            </>
           )}
           {ready && (
             <>
@@ -481,14 +483,31 @@ function PlannerChat({
             <span className="hint">
               {pending
                 ? discussion
-                  ? 'Exploring the approach. You can start planning or skip discussion at any time.'
+                  ? `${planner} is replying. You can move on to planning at any time.`
                   : 'Planning is in progress.'
                 : needsAnswer
                   ? 'The planner is paused until you answer.'
                   : discussion
-                    ? 'This is a discussion. Start planning when you are ready.'
+                    ? !discussed
+                      ? `Reply to ${planner}, or skip straight to planning.`
+                      : content.trim()
+                        ? 'Send your message first, or clear it to start planning.'
+                        : 'Keep discussing, or start planning when you are ready.'
                     : 'Changes stay in draft until you approve.'}
             </span>
+            {discussion && (
+              <>
+                {stopButton}
+                <button
+                  type="button"
+                  className="btn ghost"
+                  disabled={actionBusy || (discussed && !pending && !!content.trim())}
+                  onClick={() => void planAction('plan')}
+                >
+                  {discussed ? 'Start planning' : 'Skip discussion'}
+                </button>
+              </>
+            )}
             <button
               type="submit"
               className="btn primary"

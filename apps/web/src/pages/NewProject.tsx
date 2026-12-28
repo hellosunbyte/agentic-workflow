@@ -48,7 +48,7 @@ export function NewProjectPage() {
   } = useResource<ProjectDetail>(submittedId ? `/api/projects/${submittedId}` : null);
   const saved = savedDetail?.project.id === submittedId ? savedDetail : undefined;
   const discussionSection = useRef<HTMLElement>(null);
-  const scrolledProject = useRef<string | undefined>(undefined);
+  const focusedProject = useRef<string | undefined>(undefined);
   const creating = useRef(false);
   const createdProjectId = useRef<string | null>(null);
   const previousSubmittedId = useRef(submittedId);
@@ -74,7 +74,7 @@ export function NewProjectPage() {
 
   useEffect(() => {
     if (!saved) return;
-    if (scrolledProject.current === saved.project.id) {
+    if (focusedProject.current === saved.project.id) {
       if (document.activeElement === discussionSection.current) {
         discussionSection.current
           ?.querySelector<HTMLTextAreaElement>('textarea:not(:disabled)')
@@ -82,8 +82,7 @@ export function NewProjectPage() {
       }
       return;
     }
-    scrolledProject.current = saved.project.id;
-    discussionSection.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+    focusedProject.current = saved.project.id;
     const composer = discussionSection.current?.querySelector<HTMLTextAreaElement>('textarea:not(:disabled)');
     (composer ?? discussionSection.current)?.focus({ preventScroll: true });
   }, [saved]);
@@ -161,66 +160,47 @@ export function NewProjectPage() {
     void createProject(false);
   };
 
+  if (saved)
+    return (
+      <>
+        <TopBar crumbs={[{ label: 'Projects', to: '/projects' }, { label: saved.project.name }]} />
+        <section
+          ref={discussionSection}
+          className="new-project-discussion"
+          aria-label="Discuss your project"
+          tabIndex={-1}
+        >
+          <PlannerConversation
+            detail={saved}
+            presentation="inline"
+            onProjectChange={reload}
+            onPlanningStarted={() => navigate(`/projects/${saved.project.id}/canvas?planner=1`)}
+          />
+        </section>
+      </>
+    );
+
   return (
     <>
       <TopBar crumbs={[{ label: 'Projects', to: '/projects' }, { label: 'New project' }]} />
       <div className="dots new-project">
         {submittedId ? (
-          saved ? (
-            <div className="new-project-workflow">
-              <header className="submitted-project-head">
-                <span className="pill tone-idle">Brief submitted</span>
-                <h1>{saved.project.name}</h1>
-                <p className="muted">
-                  Explore the approach with your planner. Start planning when you are ready.
-                </p>
-              </header>
-              <details className="card submitted-brief" open>
-                <summary>Your submitted brief</summary>
-                <div className="submitted-brief-content">{saved.project.brief}</div>
-                <div className="submitted-brief-meta">
-                  <span>{saved.project.repo}</span>
-                  <span>
-                    {saved.project.settings.providers.planner.provider} ·{' '}
-                    {saved.project.settings.providers.planner.model || 'Provider default'}
-                  </span>
-                  <Link className="link" to={`/projects/${saved.project.id}/settings`}>
-                    Project settings
-                  </Link>
-                </div>
-              </details>
-              <section
-                ref={discussionSection}
-                className="new-project-discussion"
-                aria-label="Discuss your project"
-                tabIndex={-1}
-              >
-                <PlannerConversation
-                  detail={saved}
-                  presentation="inline"
-                  onProjectChange={reload}
-                  onPlanningStarted={() => navigate(`/projects/${saved.project.id}/canvas?planner=1`)}
-                />
-              </section>
-            </div>
-          ) : (
-            <div className="new-project-workflow card" role={resumeError ? 'alert' : 'status'}>
-              {resumeError ? (
-                <>
-                  <h1>Could not load your discussion</h1>
-                  <p>{resumeError.message}</p>
-                  <button type="button" className="btn primary" onClick={() => void reload()}>
-                    Try again
-                  </button>
-                  <Link className="link" to="/new">
-                    Start a different project
-                  </Link>
-                </>
-              ) : (
-                <p>Opening your submitted brief and planner discussion…</p>
-              )}
-            </div>
-          )
+          <div className="new-project-workflow card" role={resumeError ? 'alert' : 'status'}>
+            {resumeError ? (
+              <>
+                <h1>Could not load your discussion</h1>
+                <p>{resumeError.message}</p>
+                <button type="button" className="btn primary" onClick={() => void reload()}>
+                  Try again
+                </button>
+                <Link className="link" to="/new">
+                  Start a different project
+                </Link>
+              </>
+            ) : (
+              <p>Opening your planner discussion…</p>
+            )}
+          </div>
         ) : (
           <form className="new-project-form" onSubmit={submit} aria-label="Describe your project">
             <fieldset className="new-project-fields" disabled={busy}>

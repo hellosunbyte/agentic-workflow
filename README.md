@@ -87,9 +87,9 @@ brief ─▶ planner ─▶ plan (you approve) ─▶ issues labelled `ready`
                     merge gate: your rules ─▶ auto-merge (`done`) or hold for you (`needs-decision`)
 ```
 
-- **Discuss first.** Submit your brief to open an inline conversation below it. The planner offers
-  ideas, options, and trade-offs; you can refine the project before any tasks are generated. Choose
-  **Start planning** when ready, or **Skip discussion** to go directly to the planner.
+- **Discuss first.** Submit your brief to open a full-page conversation. The planner offers
+  ideas, options, and trade-offs; you can refine the project before any tasks are generated. Reply to
+  discuss and choose **Start planning** when ready, or **Skip discussion** to go directly to the planner.
 - **Planning conversation.** After you start planning, the planner reads the brief and discussion
   and works toward a plan. When it needs
   a decision, it pauses and notifies you. Open the notification, answer in chat, and planning
@@ -109,12 +109,12 @@ brief ─▶ planner ─▶ plan (you approve) ─▶ issues labelled `ready`
 ### Discuss, plan, and review
 
 In **New project**, choose a repository and provider, describe the project, then press **Submit**.
-The page scrolls down to the planner conversation, beginning with the saved brief and the agent's
+The planner conversation fills the page, beginning with the saved brief and the agent's
 suggestions. Explore approaches, compare options, or clarify requirements. Submitting the brief
 does not generate tasks, even if the agent's response proposes implementation details.
 
-Choose **Start planning** to turn the brief and discussion into a plan. **Skip discussion** starts
-planning directly and is also available before submitting the brief. Skipping an in-progress
+**Skip discussion** starts planning directly and is also available before submitting the brief. Once
+you have sent a message it becomes **Start planning**, which turns the brief and discussion into a plan. Skipping an in-progress
 discussion stops that response before starting planning. The saved discussion remains available
 as context. A submitted discussion can be resumed after refreshing or from the project's resume
 link; it does not create another project.

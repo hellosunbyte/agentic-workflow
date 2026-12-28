@@ -19,9 +19,9 @@ change files.
 ## Discussing the draft plan
 
 **Submit** on the new-project page creates a project in a separate discussion phase and opens an
-inline chat. `discussing` means the planner is preparing ideas; `discussion` means the founder can
+full-page chat. `discussing` means the planner is preparing ideas; `discussion` means the founder can
 respond. This mode is enforced by the server: model replies cannot save tasks or mark a plan ready.
-The founder explicitly selects **Start planning** or **Skip discussion** to enter planning, using
+The founder explicitly selects **Skip discussion** (**Start planning** after replying) to enter planning, using
 the saved brief and conversation as context. Skipping a running discussion cancels that turn;
 late output from it cannot replace the new planning state. Failed or interrupted discussions
 return to discussion, and the same project can be resumed after refresh.
