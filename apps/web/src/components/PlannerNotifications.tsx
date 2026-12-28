@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router';
 import type { PlannerNotification } from '@control-room/shared';
+import { plainText } from '../lib/format';
 import { useResource } from '../lib/live';
 import { BellIcon, CloseIcon } from './icons';
 import './PlannerNotifications.css';
@@ -95,7 +96,7 @@ export function PlannerNotifications() {
             >
               <strong>{label(notification.kind)}</strong>
               <span className="planner-notification-project">{notification.projectName}</span>
-              <span className="planner-notification-copy">{notification.message}</span>
+              <span className="planner-notification-copy">{plainText(notification.message)}</span>
               <span className="planner-notification-action">
                 {notification.kind === 'question' ? 'Answer planner →' : 'Open planner →'}
               </span>
@@ -161,7 +162,7 @@ export function PlannerNotifications() {
                 >
                   <span className="planner-notification-project">{notification.projectName}</span>
                   <strong>{label(notification.kind)}</strong>
-                  <span className="planner-notification-copy">{notification.message}</span>
+                  <span className="planner-notification-copy">{plainText(notification.message)}</span>
                   <span className="planner-notification-action">
                     {notification.kind === 'question' ? 'Answer planner →' : 'Open planner →'}
                   </span>

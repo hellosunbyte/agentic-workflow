@@ -193,6 +193,16 @@ describe('New project discussion', () => {
     expect(within(chat).getByRole('textbox', { name: 'Message to planner' })).toHaveFocus();
   });
 
+  it('formats the planner’s Markdown but shows your own words as typed', async () => {
+    history[0]!.content = 'Use **my** wording';
+    history[1]!.content = 'Two **options**:\n\n- Email\n- Push';
+    renderNew('/new?project=p1');
+    const chat = await screen.findByRole('region', { name: 'Chat with Atlas' });
+    expect((await within(chat).findByText('options')).tagName).toBe('STRONG');
+    expect(within(chat).getAllByRole('listitem')).toHaveLength(2);
+    expect(within(chat).getByText('Use **my** wording')).toBeInTheDocument();
+  });
+
   it('keeps your place in the conversation when it refetches without anything new', async () => {
     renderNew('/new?project=p1');
     const chat = await screen.findByRole('region', { name: 'Chat with Atlas' });

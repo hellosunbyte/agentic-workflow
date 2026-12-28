@@ -5,6 +5,7 @@ import type { PlanMessage, ProjectDetail } from '@control-room/shared';
 import { api } from '../lib/api';
 import { useResource } from '../lib/live';
 import { CloseIcon, Spinner } from './icons';
+import { Markdown } from './Markdown';
 import './PlannerConversation.css';
 
 export function PlannerConversation({
@@ -431,7 +432,9 @@ function PlannerChat({
             <div className="planner-message-author">
               {message.kind === 'brief' ? 'Project brief' : message.role === 'user' ? 'You' : planner}
             </div>
-            <div className="planner-message-content">{message.content}</div>
+            <div className="planner-message-content">
+              {message.role === 'assistant' ? <Markdown source={message.content} /> : message.content}
+            </div>
           </article>
         ))}
         {pending && (

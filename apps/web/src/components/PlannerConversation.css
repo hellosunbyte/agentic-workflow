@@ -224,6 +224,11 @@
   overflow-wrap: anywhere;
 }
 
+.planner-message-content .markdown {
+  font-size: inherit;
+  line-height: inherit;
+}
+
 .planner-message.user .planner-message-content {
   border-color: var(--accent-ring);
   border-radius: 12px 4px 12px 12px;
