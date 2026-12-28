@@ -1,4 +1,4 @@
-import { isLocalRepo } from '@control-room/shared';
+import { isLocalRepo, type Agent } from '@control-room/shared';
 import type { Store } from '../db/store';
 import type { Tracker } from '../github';
 import { planQuestionMessage, planQuestions } from '../services/plan-questions';
@@ -11,6 +11,7 @@ import {
   plannerPrompt,
 } from './prompts';
 import type { AgentRunner } from './runner';
+import { UsagePausedError } from './usage-limits';
 import type { Workspace } from './workspace';
 
 /** Brief → draft plan (milestones + tasks) → your approval → GitHub issues. */
@@ -40,6 +41,35 @@ export class Planner {
     const status = this.store.getProject(projectId)?.status;
     if (status === 'discussion' || status === 'discussing') return this.discuss(projectId);
     return this.run(projectId, true);
+  }
+
+  /**
+   * The turn a usage limit stopped, if nothing has happened since and the planner can run again.
+   * Read from the events, so it survives a restart.
+   */
+  stoppedTurn(projectId: string): (() => Promise<void>) | null {
+    const project = this.store.getProject(projectId);
+    if (!project || !['draft', 'discussion', 'plan_waiting', 'plan_review'].includes(project.status))
+      return null;
+    const last = this.store.latestPlanEvent(projectId, [
+      'plan.limited',
+      'plan.limited_start',
+      'plan.started',
+      'plan.discussion_started',
+      'plan.failed',
+    ]);
+    if (last?.type !== 'plan.limited' && last?.type !== 'plan.limited_start') return null;
+    const planner = this.store.listAgents(projectId).find((a) => a.role === 'planner');
+    if (!planner || this.runner.isBusy(planner.id) || this.runner.limitFor(project, planner)) return null;
+    return () => (last.type === 'plan.limited_start' ? this.generate(projectId) : this.reply(projectId));
+  }
+
+  /** The event for a turn that ended in an error. */
+  private failure(planner: Agent, e: unknown, limited: 'plan.limited' | 'plan.limited_start') {
+    const message = (e as Error).message;
+    return e instanceof UsagePausedError
+      ? { type: limited, message: `${message}. ${planner.name} will continue by itself.` }
+      : { type: 'plan.failed', message };
   }
 
   async discuss(projectId: string): Promise<void> {
@@ -113,8 +143,7 @@ export class Planner {
       this.store.addEvent({
         projectId,
         agentId: planner.id,
-        type: 'plan.failed',
-        message: (e as Error).message,
+        ...this.failure(planner, e, 'plan.limited'),
       });
     } finally {
       if (this.discussions.get(projectId) === turn) {
@@ -224,7 +253,6 @@ export class Planner {
         });
       });
     } catch (e) {
-      const msg = (e as Error).message;
       if (!this.store.getProject(projectId)) return;
       this.store.updateProject(projectId, {
         status: wasWaiting ? 'plan_waiting' : hadDraft ? 'plan_review' : 'draft',
@@ -234,7 +262,11 @@ export class Planner {
         activity: wasWaiting ? 'Waiting for your answer; the last attempt failed' : '',
         currentTaskId: null,
       });
-      this.store.addEvent({ projectId, agentId: planner.id, type: 'plan.failed', message: msg });
+      this.store.addEvent({
+        projectId,
+        agentId: planner.id,
+        ...this.failure(planner, e, conversation ? 'plan.limited' : 'plan.limited_start'),
+      });
     } finally {
       this.inFlight.delete(projectId);
     }

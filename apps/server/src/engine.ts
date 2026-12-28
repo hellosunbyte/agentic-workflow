@@ -1,3 +1,4 @@
+import type { UsageLimit } from '@control-room/shared';
 import type { Config } from './config';
 import type { EngineHooks } from './context';
 import type { Store } from './db/store';
@@ -57,6 +58,11 @@ export function createEngine(
       }
     });
 
+  dispatcher.resumePlanner = (projectId) => {
+    const turn = planner.stoppedTurn(projectId);
+    if (turn) void plannerTurn(projectId, turn).catch((e) => console.error(`planner ${projectId}:`, e));
+  };
+
   const hooks: EngineHooks = {
     generatePlan: (projectId) => plannerTurn(projectId, () => planner.generate(projectId)),
     discussPlan: (projectId) => plannerTurn(projectId, () => planner.discuss(projectId)),
@@ -76,6 +82,28 @@ export function createEngine(
       track(store.getTask(taskId)!.projectId, () => tracker.publishTask(taskId)),
     isProjectDeleting: (projectId) => deleting.has(projectId),
     isAgentBusy: (agentId) => dispatcher.isBusy(agentId),
+    usageLimits: (projectId) => {
+      const project = store.getProject(projectId);
+      const byId = new Map<string, UsageLimit>();
+      if (!project || project.status === 'done') return [];
+      const active = project.status === 'active';
+      if (active && !project.running) return [];
+      for (const agent of store.listAgents(projectId)) {
+        // Only agents the limit holds up: planners work before approval, the others after it, and
+        // one that is still running or waiting for your answer isn't waiting for the limit.
+        const held = agent.role === 'planner' ? !active : active && agent.status !== 'waiting';
+        const limit = held && agent.status !== 'working' ? runner.limitFor(project, agent) : null;
+        if (!limit) continue;
+        const entry = byId.get(limit.id) ?? { ...limit, agentIds: [] };
+        entry.agentIds.push(agent.id);
+        byId.set(limit.id, entry);
+      }
+      return [...byId.values()];
+    },
+    retryUsageLimit: (limitId) => {
+      runner.limits.retry(limitId);
+      dispatcher.kick();
+    },
     deleteProject: async (projectId) => {
       deleting.add(projectId);
       store.updateProject(projectId, { running: false });

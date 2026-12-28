@@ -1,0 +1,31 @@
+.usage-limits {
+  flex: none;
+  display: grid;
+  gap: 8px;
+  padding: 12px 16px;
+}
+
+.usage-limit {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.usage-limit > div {
+  min-width: 0;
+}
+
+.usage-limit p {
+  margin: 2px 0 0;
+}
+
+.usage-limit .btn {
+  flex: none;
+}
+
+.usage-limit-detail {
+  font-size: 12px;
+  opacity: 0.8;
+  overflow-wrap: anywhere;
+}

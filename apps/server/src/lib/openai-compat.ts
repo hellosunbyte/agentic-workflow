@@ -22,19 +22,35 @@ export interface ChatTool {
 export interface ChatResponse {
   choices?: { message?: { content?: string | null; tool_calls?: ChatToolCall[] }; finish_reason?: string }[];
   usage?: { prompt_tokens?: number; completion_tokens?: number };
-  error?: { message?: string };
+  error?: { message?: string; code?: number | string };
 }
 
 export class ApiError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    /** When the API says to come back. */
+    readonly retryAt?: Date,
   ) {
     super(message);
   }
 }
 
 const RETRY_STATUS = new Set([408, 409, 425, 429, 500, 502, 503, 504, 529]);
+
+/** From `Retry-After` (seconds or a date), or a 429's `X-RateLimit-Reset` (a Unix time, as OpenRouter sends). */
+function retryTime({ headers, status }: Response): Date | undefined {
+  const after = headers.get('retry-after');
+  if (after) {
+    const seconds = Number(after);
+    const at = Number.isFinite(seconds) ? Date.now() + seconds * 1000 : Date.parse(after);
+    if (at > Date.now()) return new Date(at);
+  }
+  if (status !== 429) return undefined;
+  const reset = Number(headers.get('x-ratelimit-reset'));
+  const at = reset > 1e12 ? reset : reset * 1000;
+  return at > Date.now() ? new Date(at) : undefined;
+}
 
 export function apiUrl(baseUrl: string, path: string): string {
   return `${baseUrl.replace(/\/+$/, '')}/${path.replace(/^\/+/, '')}`;
@@ -106,19 +122,24 @@ export async function chatCompletion(
     }
     if (res.ok) {
       const data = (await res.json()) as ChatResponse;
-      if (data.error?.message && !data.choices?.length) throw new ApiError(data.error.message, 502);
+      if (data.error?.message && !data.choices?.length)
+        throw new ApiError(data.error.message, Number(data.error.code) || 502);
       return data;
     }
-    if (RETRY_STATUS.has(res.status) && attempt < retries) {
-      const after = Number(res.headers.get('retry-after'));
+    const retryAt = retryTime(res);
+    const wait = retryAt ? retryAt.getTime() - Date.now() : 1000 * 2 ** attempt;
+    // A long wait on a 429 is a used-up quota: report it instead of holding the run open.
+    const usedUp = res.status === 429 && wait > 60_000;
+    if (RETRY_STATUS.has(res.status) && attempt < retries && !usedUp) {
       await res.body?.cancel().catch(() => undefined);
-      await sleep(
-        Number.isFinite(after) && after > 0 ? Math.min(after, 60) * 1000 : 1000 * 2 ** attempt,
-        opts.signal,
-      );
+      await sleep(Math.min(wait, 60_000), opts.signal);
       continue;
     }
-    throw new ApiError(`${res.status} from ${new URL(c.baseUrl).host}: ${await errorText(res)}`, res.status);
+    throw new ApiError(
+      `${res.status} from ${new URL(c.baseUrl).host}: ${await errorText(res)}`,
+      res.status,
+      retryAt,
+    );
   }
 }
 

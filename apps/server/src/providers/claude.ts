@@ -1,5 +1,6 @@
-import { query, type Options } from '@anthropic-ai/claude-agent-sdk';
+import { query, type Options, type SDKRateLimitInfo } from '@anthropic-ai/claude-agent-sdk';
 import { connectionPreset } from '@control-room/shared';
+import { UsageLimitError } from '../lib/usage-limit';
 import type { AgentProvider, AgentRunRequest, AgentRunResult, RunConnection } from './types';
 
 const READ_ONLY_TOOLS = ['Read', 'Glob', 'Grep', 'LS'];
@@ -21,6 +22,16 @@ export function claudeEnv(connection: RunConnection, base: NodeJS.ProcessEnv = p
     env.ANTHROPIC_API_KEY = '';
   }
   return env;
+}
+
+function claudeLimit(message: string, info?: SDKRateLimitInfo) {
+  // The SDK doesn't document the unit: accept Unix seconds or milliseconds.
+  const at = info?.resetsAt;
+  return new UsageLimitError(
+    message,
+    at ? new Date(at > 1e12 ? at : at * 1000) : undefined,
+    info?.rateLimitType === 'seven_day_opus' || info?.rateLimitType === 'seven_day_sonnet',
+  );
 }
 
 /**
@@ -50,8 +61,16 @@ export class ClaudeProvider implements AgentProvider {
         : { permissionMode: 'dontAsk', allowedTools: READ_ONLY_TOOLS }),
     };
 
+    let refused: SDKRateLimitInfo | undefined;
+    let apiError: string | undefined;
     for await (const msg of query({ prompt: req.prompt, options })) {
-      if (msg.type === 'assistant') {
+      if (msg.type === 'rate_limit_event') {
+        const info = msg.rate_limit_info;
+        refused = info.status === 'rejected' && !info.isUsingOverage ? info : undefined;
+      } else if (msg.type === 'assistant') {
+        // An error arrives as a message too; its text is not progress.
+        if (!msg.parent_tool_use_id) apiError = msg.error;
+        if (msg.error) continue;
         for (const block of msg.message.content) {
           if (block.type === 'text' && block.text.trim())
             req.onProgress?.(block.text.trim().split('\n')[0]!.slice(0, 200));
@@ -67,6 +86,18 @@ export class ClaudeProvider implements AgentProvider {
             ),
             { inputTokens, outputTokens },
           );
+        }
+        // "success" with is_error: the turn ended on an API error and `result` is its message.
+        if (msg.is_error) {
+          const limited =
+            refused ||
+            apiError === 'rate_limit' ||
+            apiError === 'billing_error' ||
+            msg.api_error_status === 429;
+          throw Object.assign(limited ? claudeLimit(msg.result, refused) : new Error(msg.result), {
+            inputTokens,
+            outputTokens,
+          });
         }
         return { text: msg.result, inputTokens, outputTokens };
       }

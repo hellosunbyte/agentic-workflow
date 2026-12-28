@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useSearchParams } from 'react-router';
-import type { PlanMessage, ProjectDetail } from '@control-room/shared';
+import type { AppEvent, PlanMessage, ProjectDetail } from '@control-room/shared';
 import { api } from '../lib/api';
 import { useResource } from '../lib/live';
 import { CloseIcon, Spinner } from './icons';
@@ -130,9 +130,10 @@ function PlannerChat({
     ?.slice()
     .reverse()
     .find((m) => m.role === 'assistant');
-  const lastFailure = events.find((e) => e.type === 'plan.failed');
+  const isFailure = (e?: AppEvent) => e?.type === 'plan.failed' || !!e?.type.startsWith('plan.limited');
+  const lastFailure = events.find(isFailure);
   const latestPlanEvent = events.find((e) => e.type.startsWith('plan.'));
-  const failed = latestPlanEvent?.type === 'plan.failed' ? latestPlanEvent : undefined;
+  const failed = isFailure(latestPlanEvent) ? latestPlanEvent : undefined;
 
   useEffect(() => {
     if (lastEventId.current === events[0]?.id) return;

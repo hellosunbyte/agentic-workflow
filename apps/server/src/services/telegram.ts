@@ -8,7 +8,7 @@ import { answerDecision } from './decisions';
 const API = 'https://api.telegram.org';
 
 /** Events worth a push notification besides decisions. */
-const NOTIFY_TYPES = new Set(['plan.ready', 'plan.failed', 'project.done']);
+const NOTIFY_TYPES = new Set(['plan.ready', 'plan.failed', 'project.done', 'usage.limited']);
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 

@@ -1,5 +1,6 @@
 import {
   ago,
+  describeLimit,
   isLocalRepo,
   repoName,
   shortAge,
@@ -9,6 +10,7 @@ import {
   type ProviderId,
   type Task,
   type Tone,
+  type UsageLimit,
 } from '@control-room/shared';
 import { plural } from '../lib/format';
 
@@ -99,7 +101,7 @@ function agentTone(a: Agent): Tone {
       : 'idle';
 }
 
-function agentStatus(a: Agent): string {
+function agentStatus(a: Agent, limit?: UsageLimit): string {
   const since = shortAge(a.statusSince);
   switch (a.status) {
     case 'working':
@@ -109,7 +111,7 @@ function agentStatus(a: Agent): string {
     case 'error':
       return `Error · ${since}`;
     default:
-      return 'Idle';
+      return limit ? 'Paused · usage limit' : 'Idle';
   }
 }
 
@@ -124,6 +126,7 @@ export function buildGraph(detail: ProjectDetail, base: string): Graph {
       .filter(filter)
       .slice(0, n)
       .map((e) => e.message);
+  const limitOf = (a: Agent) => detail.limits?.find((l) => l.agentIds.includes(a.id));
   const openDecisions = decisions.filter((d) => d.status === 'open');
   const taskById = new Map(tasks.map((t) => [t.id, t]));
   const live = tasks.filter((t) => t.status !== 'draft' && t.status !== 'cancelled');
@@ -335,6 +338,7 @@ export function buildGraph(detail: ProjectDetail, base: string): Graph {
 
   /* ----- developers ----- */
   devs.forEach((d, i) => {
+    const limit = limitOf(d);
     const task = d.currentTaskId ? taskById.get(d.currentTaskId) : undefined;
     const y = CY - 36 + (i - (devs.length - 1) / 2) * DEV_SPACING;
     nodes.push({
@@ -344,7 +348,10 @@ export function buildGraph(detail: ProjectDetail, base: string): Graph {
       y,
       glyph: 'robot',
       title: d.name,
-      subtitle: [d.focus.split(',')[0] || 'Developer', task ? ref(task) : d.status === 'idle' ? 'free' : '']
+      subtitle: [
+        d.focus.split(',')[0] || 'Developer',
+        task ? ref(task) : d.status === 'idle' ? (limit ? 'paused' : 'free') : '',
+      ]
         .filter(Boolean)
         .join(' · '),
       tone: agentTone(d),
@@ -354,9 +361,15 @@ export function buildGraph(detail: ProjectDetail, base: string): Graph {
     panels[d.id] = {
       kind: 'Developer agent',
       name: d.name,
-      status: agentStatus(d),
+      status: agentStatus(d, limit),
       tone: agentTone(d),
-      now: d.activity || (task ? `${ref(task)} ${task.title}` : 'Free. Picks up the next ready task.'),
+      now:
+        d.activity ||
+        (limit
+          ? describeLimit(limit)
+          : task
+            ? `${ref(task)} ${task.title}`
+            : 'Free. Picks up the next ready task.'),
       owns: d.focus || (mine.length ? mine.map((t) => t.title).join(', ') : '—'),
       recent: recent((e) => e.agentId === d.id),
       action:
@@ -407,6 +420,7 @@ export function buildGraph(detail: ProjectDetail, base: string): Graph {
 
   if (qa) {
     const cur = qa.currentTaskId ? taskById.get(qa.currentTaskId) : undefined;
+    const limit = limitOf(qa);
     nodes.push(
       stepNode(
         qa.id,
@@ -415,9 +429,11 @@ export function buildGraph(detail: ProjectDetail, base: string): Graph {
         `QA · ${qa.name}`,
         cur && qa.status === 'working'
           ? `testing ${ref(cur)}`
-          : inQa.length
-            ? `${inQa.length} waiting`
-            : 'idle',
+          : limit
+            ? 'paused'
+            : inQa.length
+              ? `${inQa.length} waiting`
+              : 'idle',
         inQa.length || qa.status === 'working' ? 'review' : 'idle',
         qa.status === 'error'
           ? { kind: 'error' }
@@ -431,10 +447,11 @@ export function buildGraph(detail: ProjectDetail, base: string): Graph {
     panels[qa.id] = {
       kind: 'QA agent',
       name: qa.name,
-      status: qa.status === 'working' && cur ? `Testing ${ref(cur)}` : agentStatus(qa),
+      status: qa.status === 'working' && cur ? `Testing ${ref(cur)}` : agentStatus(qa, limit),
       tone: qa.status === 'working' ? 'review' : agentTone(qa),
       now:
         qa.activity ||
+        (limit && describeLimit(limit)) ||
         (project.settings.testCommand
           ? `Runs \`${project.settings.testCommand}\` on every PR and checks the acceptance criteria.`
           : 'Checks every PR against its acceptance criteria.'),
@@ -447,6 +464,7 @@ export function buildGraph(detail: ProjectDetail, base: string): Graph {
   }
   if (reviewer) {
     const cur = reviewer.currentTaskId ? taskById.get(reviewer.currentTaskId) : undefined;
+    const limit = limitOf(reviewer);
     nodes.push(
       stepNode(
         reviewer.id,
@@ -455,9 +473,11 @@ export function buildGraph(detail: ProjectDetail, base: string): Graph {
         `Review · ${reviewer.name}`,
         cur && reviewer.status === 'working'
           ? `reviewing ${ref(cur)}`
-          : inReview.length
-            ? `${inReview.length} waiting`
-            : 'idle',
+          : limit
+            ? 'paused'
+            : inReview.length
+              ? `${inReview.length} waiting`
+              : 'idle',
         inReview.length || reviewer.status === 'working' ? 'review' : 'idle',
         reviewer.status === 'error'
           ? { kind: 'error' }
@@ -471,9 +491,12 @@ export function buildGraph(detail: ProjectDetail, base: string): Graph {
     panels[reviewer.id] = {
       kind: 'Reviewer agent',
       name: reviewer.name,
-      status: reviewer.status === 'working' && cur ? `Reviewing ${ref(cur)}` : agentStatus(reviewer),
+      status: reviewer.status === 'working' && cur ? `Reviewing ${ref(cur)}` : agentStatus(reviewer, limit),
       tone: reviewer.status === 'working' ? 'review' : agentTone(reviewer),
-      now: reviewer.activity || 'Reviews every PR against the checklist in AGENTS.md.',
+      now:
+        reviewer.activity ||
+        (limit && describeLimit(limit)) ||
+        'Reviews every PR against the checklist in AGENTS.md.',
       owns: 'Code review on every PR.',
       recent: recent((e) => e.agentId === reviewer.id),
       action: cur

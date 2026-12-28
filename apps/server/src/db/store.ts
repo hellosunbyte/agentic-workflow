@@ -370,6 +370,9 @@ export class Store {
         add('discussion', this.latestPlanEvent(project.id, ['plan.discussed']));
       const latest = this.latestPlanEvent(project.id, [
         'plan.failed',
+        // Not a notification: the planner continues by itself, and the limit has its own.
+        'plan.limited',
+        'plan.limited_start',
         'plan.question',
         'plan.ready',
         'plan.replied',
@@ -809,6 +812,21 @@ export class Store {
       for (const [k, v] of Object.entries(patch)) if (typeof v === 'string') stmt.run(k, v);
     });
     return this.getSettings();
+  }
+
+  /** Server state kept as JSON next to the settings; never part of `getSettings`. */
+  getState<T>(key: string): T | null {
+    const row = this.db.prepare('SELECT value FROM settings WHERE key = ?').get(`state:${key}`) as
+      { value: string } | undefined;
+    return json<T | null>(row?.value, null);
+  }
+
+  putState(key: string, value: unknown): void {
+    this.db
+      .prepare(
+        'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+      )
+      .run(`state:${key}`, JSON.stringify(value));
   }
 
   /* ---------------- connections ---------------- */

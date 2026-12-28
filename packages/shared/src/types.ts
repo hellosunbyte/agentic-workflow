@@ -249,6 +249,21 @@ export interface ProjectSummary extends Project {
   stats: ProjectStats;
 }
 
+/** An account (or one of its models) that ran out of usage. Its agents wait and then continue. */
+export interface UsageLimit {
+  id: string;
+  /** The provider or Staff connection, e.g. "Claude". */
+  label: string;
+  /** What the provider said. */
+  message: string;
+  /** When the provider says it resets; null when it didn't say. */
+  resetsAt: string | null;
+  /** When the agents try again. */
+  until: string;
+  /** The project's agents that are waiting for it. */
+  agentIds: string[];
+}
+
 export interface ProjectDetail {
   project: Project;
   stats: ProjectStats;
@@ -259,6 +274,8 @@ export interface ProjectDetail {
   events: AppEvent[];
   /** Staff members on this project's team. */
   staff?: StaffMember[];
+  /** Usage limits its agents are waiting out. */
+  limits?: UsageLimit[];
 }
 
 export interface Overview {

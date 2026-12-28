@@ -20,6 +20,8 @@ export class Dispatcher {
   private busyTasks = new Map<string, string>();
   private suspended = new Set<string>();
   private dispatching = new Map<string, Promise<void>>();
+  /** Continues a planner turn that a usage limit stopped, once the limit is over. */
+  resumePlanner: (projectId: string) => void = () => {};
 
   constructor(
     private store: Store,
@@ -115,6 +117,7 @@ export class Dispatcher {
     try {
       for (const p of this.store.listProjects()) {
         try {
+          if (!this.suspended.has(p.id)) this.resumePlanner(p.id);
           await this.dispatch(p);
         } catch (e) {
           console.error(`dispatch ${p.id}:`, e);
@@ -210,7 +213,8 @@ export class Dispatcher {
       return;
     }
 
-    const free = (a: Agent) => !this.busy.has(a.id) && a.status !== 'error';
+    const free = (a: Agent) =>
+      !this.busy.has(a.id) && a.status !== 'error' && !this.runner.limitFor(project, a);
     const byId = new Map(tasks.map((t) => [t.id, t]));
     const msPos = new Map(this.store.listMilestones(project.id).map((m) => [m.id, m.position]));
 
